@@ -737,7 +737,7 @@ function UpgradeList({ row, onUpgrade }) {
 }
 
 /** Which tab a B2C order sits in: only a pending order is "placed"; delivered ones have their own tab. */
-const stageOf = (r) => {
+export const stageOf = (r) => {
   const s = String(r.orderStatus || '').toLowerCase().trim().replace(/_/g, ' ');
   if (/cancel/.test(s) || r.status === 'cancelled') return 'cancelled';
   if (r.isDelivered) return 'delivered';
@@ -1068,7 +1068,7 @@ function OrderRow({ row, highlight, isJustEdited, onEdit, onCancel, onEditPaymen
   );
 }
 
-export default function B2CTab({ rows, focusId, range, initialFilter = 'all', addingWalkIn = false, onAddWalkInClose }) {
+export default function B2CTab({ rows, focusId, range, initialFilter = 'all', stage = 'placed', onStageChange, addingWalkIn = false, onAddWalkInClose }) {
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState(initialFilter || 'all');
   const [leadFilter, setLeadFilter] = useState('all');
@@ -1080,9 +1080,9 @@ export default function B2CTab({ rows, focusId, range, initialFilter = 'all', ad
   const [assigning, setAssigning] = useState(null); // order row
   const [changingStatus, setChangingStatus] = useState(null); // order row
   const [editingDetails, setEditingDetails] = useState(null); // order row
-  // Three tabs: Order placed (still pending), Picked up (every other status), Delivered.
+  // The tab (Order placed / Picked up / Delivered) is chosen in the sidebar and passed in.
   // Cancelled orders live under the Cancelled chip, whichever tab is open.
-  const [stage, setStage] = useState('placed');
+  const setStage = (s) => onStageChange && onStageChange(s);
   const inStage = (r) => (filter === 'cancelled' ? true : stageOf(r) === stage);
   const [cancelling, setCancelling] = useState(null);
   const [lastEditedId, setLastEditedId] = useState(null);
@@ -1113,15 +1113,6 @@ export default function B2CTab({ rows, focusId, range, initialFilter = 'all', ad
       B2C_STATUS_FILTERS.map((f) => [f.id, rows.filter((r) => inStage(r) && matchesFilter(r, f.id, lastEditedId)).length])
     );
   }, [rows, lastEditedId, stage, filter]);
-
-  const stageCounts = useMemo(() => {
-    const live = rows.filter((r) => !matchesFilter(r, 'cancelled'));
-    return {
-      placed: live.filter((r) => stageOf(r) === 'placed').length,
-      pickedup: live.filter((r) => stageOf(r) === 'pickedup').length,
-      delivered: live.filter((r) => stageOf(r) === 'delivered').length,
-    };
-  }, [rows]);
 
   const delayedCount = useMemo(() => rows.filter((r) => r.isDelayed && !matchesFilter(r, 'cancelled')).length, [rows]);
 
@@ -1193,18 +1184,7 @@ export default function B2CTab({ rows, focusId, range, initialFilter = 'all', ad
         </div>
       )}
 
-      <div className="chip-row">
-        <button className={`chip ${stage === 'placed' ? 'chip-active' : ''}`} onClick={() => setStage('placed')}>
-          Order placed ({stageCounts.placed})
-        </button>
-        <button className={`chip ${stage === 'pickedup' ? 'chip-active' : ''}`} onClick={() => setStage('pickedup')}>
-          Picked up ({stageCounts.pickedup})
-        </button>
-        <button className={`chip ${stage === 'delivered' ? 'chip-active' : ''}`} onClick={() => setStage('delivered')}>
-          Delivered ({stageCounts.delivered})
-        </button>
-      </div>
-      <div className="chip-row scroll" style={{ marginTop: 8 }}>
+      <div className="chip-row scroll">
         {B2C_STATUS_FILTERS.map((f) => (
           <button key={f.id} className={`chip ${filter === f.id ? 'chip-active' : ''}`} onClick={() => setFilter(f.id)}>
             {f.label} ({counts[f.id] ?? 0})

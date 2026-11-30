@@ -4,7 +4,7 @@ import {
 } from 'lucide-react';
 import InventoryTab from './components/Inventory/InventoryTab';
 import OverviewTab from './components/Ops/OverviewTab';
-import B2CTab from './components/Ops/B2CTab';
+import B2CTab, { stageOf } from './components/Ops/B2CTab';
 import B2BTab from './components/Ops/B2BTab';
 import IssuesTab from './components/Issues/IssuesTab';
 import ArchiveTab from './components/Ops/ArchiveTab';
@@ -26,6 +26,12 @@ const TABS = [
   //   { id: 'archive', label: 'Archive', icon: Archive, title: 'Archive' },
 ];
 const DAY_TABS = ['overview', 'b2b', 'b2c'];
+// The three lists under B2C (chosen from the sidebar; one list, filtered by stage).
+const B2C_STAGES = [
+  { id: 'placed', label: 'Order placed' },
+  { id: 'pickedup', label: 'Picked up' },
+  { id: 'delivered', label: 'Delivered' },
+];
 
 /* ---------------- main app ---------------- */
 
@@ -36,6 +42,7 @@ export default function App() {
   const [range, setRange] = useState(() => ({ from: todayStr(), to: todayStr() }));
   const [focusId, setFocusId] = useState(null);
   const [b2cFilter, setB2cFilter] = useState('all');
+  const [b2cStage, setB2cStage] = useState('placed');
   const [adding, setAdding] = useState(false);
   const [addingWalkIn, setAddingWalkIn] = useState(false);
   const [hostels, setHostels] = useState([]);
@@ -63,7 +70,15 @@ export default function App() {
   useEffect(() => (canUseApp ? subscribeHostels(setHostels) : undefined), [canUseApp]);
   useEffect(() => (canUseApp ? subscribeB2bProperties(setProperties) : undefined), [canUseApp]);
 
-  const go = (t, id = null, filter = 'all') => { setTab(t); setFocusId(id); setB2cFilter(filter); };
+  const go = (t, id = null, filter = 'all') => {
+    setTab(t); setFocusId(id); setB2cFilter(filter);
+    // Opening B2C from the menu starts on Order placed; jumping to one order opens its own list.
+    if (t === 'b2c') {
+      const target = id && data.b2cRows.find((r) => r.id === id);
+      const st = target ? stageOf(target) : 'placed';
+      setB2cStage(st === 'cancelled' ? 'placed' : st);
+    }
+  };
 
   const handleSignIn = async (e) => {
     e.preventDefault();
@@ -132,6 +147,8 @@ export default function App() {
   const isDayTab = DAY_TABS.includes(tab);
   const toVerify = data.b2cRows.filter((r) => r.status === 'pending' || r.status === 'changed').length
     + data.b2bEntries.filter((e) => e.status === 'pending').length;
+  const stageCounts = { placed: 0, pickedup: 0, delivered: 0 };
+  data.b2cRows.forEach((r) => { const st = stageOf(r); if (stageCounts[st] !== undefined) stageCounts[st] += 1; });
   const addButton = tab === 'b2b' ? (
     <button className="btn-action-primary" onClick={() => setAdding(true)}>
       <Plus size={16} /><span>Add B2B entry</span>
@@ -154,10 +171,22 @@ export default function App() {
 
           <nav className="sidebar-menu">
             {TABS.map(({ id, label, icon: Icon }) => (
-              <button key={id} className={`menu-item ${tab === id ? 'active' : ''}`} onClick={() => go(id)}>
-                <Icon size={18} />
-                <span>{label}</span>
-              </button>
+              <React.Fragment key={id}>
+                <button className={`menu-item ${tab === id ? 'active' : ''}`} onClick={() => go(id)}>
+                  <Icon size={18} />
+                  <span>{label}</span>
+                </button>
+                {id === 'b2c' && tab === 'b2c' && (
+                  <div className="menu-sub">
+                    {B2C_STAGES.map((s) => (
+                      <button key={s.id} className={`menu-sub-item ${b2cStage === s.id ? 'active' : ''}`} onClick={() => { setB2cStage(s.id); setFocusId(null); }}>
+                        <span>{s.label}</span>
+                        <span className="menu-sub-count">{stageCounts[s.id]}</span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </React.Fragment>
             ))}
           </nav>
         </div>
@@ -201,6 +230,15 @@ export default function App() {
             <button key={t.id} className={`mobile-tab-btn ${tab === t.id ? 'active' : ''}`} onClick={() => go(t.id)}>{t.label}</button>
           ))}
         </nav>
+        {tab === 'b2c' && (
+          <nav className="mobile-tabs mobile-subtabs">
+            {B2C_STAGES.map((s) => (
+              <button key={s.id} className={`mobile-tab-btn ${b2cStage === s.id ? 'active' : ''}`} onClick={() => { setB2cStage(s.id); setFocusId(null); }}>
+                {s.label} ({stageCounts[s.id]})
+              </button>
+            ))}
+          </nav>
+        )}
 
         {/* Active Tab Panel */}
         <div className="tab-content-panel">
@@ -219,6 +257,8 @@ export default function App() {
                 focusId={focusId}
                 range={range}
                 initialFilter={b2cFilter}
+                stage={b2cStage}
+                onStageChange={setB2cStage}
                 addingWalkIn={addingWalkIn}
                 onAddWalkInClose={() => setAddingWalkIn(false)}
               />

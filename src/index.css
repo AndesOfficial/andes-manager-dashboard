@@ -145,6 +145,41 @@ body {
   box-shadow: 0 4px 12px rgba(37, 99, 235, 0.2);
 }
 
+/* Sub-items under B2C: Order placed / Picked up / Delivered */
+.menu-sub {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: -2px 0 4px 22px;
+  padding-left: 14px;
+  border-left: 1px solid rgba(255, 255, 255, 0.1);
+}
+.menu-sub-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  border: none;
+  background: transparent;
+  color: #94a3b8;
+  font-weight: 600;
+  font-size: 13px;
+  cursor: pointer;
+  text-align: left;
+}
+.menu-sub-item:hover { color: #f8fafc; background: rgba(255, 255, 255, 0.03); }
+.menu-sub-item.active { color: #ffffff; background: rgba(37, 99, 235, 0.35); }
+.menu-sub-count {
+  min-width: 22px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.1);
+  font-size: 11px;
+  text-align: center;
+}
+
 .sidebar-profile {
   border-top: 1px solid rgba(255, 255, 255, 0.08);
   padding-top: 20px;
