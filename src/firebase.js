@@ -319,6 +319,37 @@ export async function setB2cPriority(orderId, on) {
   }, { merge: true });
 }
 
+/** Statuses where the pickup can still be moved / the delivery can be moved (mirrors the server). */
+const RESCHEDULE_PICKUP_STATUSES = ['pending', 'in progress', 'pickup partner on the way', 'confirmed'];
+const RESCHEDULE_DELIVERY_STATUSES = [
+  'order picked up', 'picked up', 'reached laundry facility', 'ready for delivery',
+  'delivery partner on the way', 'out for delivery', 'processing',
+];
+
+/** 'pickup' | 'delivery' | null: which stop of the order a manager can still move. */
+export function rescheduleLegFor(orderStatus) {
+  const s = String(orderStatus || 'pending').toLowerCase().trim().replace(/[_-]/g, ' ').replace(/\s+/g, ' ');
+  if (RESCHEDULE_PICKUP_STATUSES.includes(s)) return 'pickup';
+  if (RESCHEDULE_DELIVERY_STATUSES.includes(s)) return 'delivery';
+  return null;
+}
+
+/**
+ * Moves an order's pickup (before pickup) or delivery (after pickup) to `date`
+ * (YYYY-MM-DD), keeping the time window unless `time` is given (managerRescheduleOrder
+ * callable). The customer is asked to confirm and gets the usual WhatsApp; the rider
+ * keeps the order. A pickup move shifts the delivery by the same days.
+ */
+export async function rescheduleB2cOrder(orderId, { leg, date, time = '', reason = '' }) {
+  await httpsCallable(functions, 'managerRescheduleOrder')({ orderId, leg, date, time, reason });
+  const text = `${leg === 'delivery' ? 'Delivery' : 'Pickup'} moved to ${date}${time ? ` (${time})` : ''}${reason ? ` — ${reason}` : ''}`;
+  await setDoc(doc(verCol, orderId), {
+    history: arrayUnion(historyEntry('reschedule', text)),
+    updatedAt: serverTimestamp(),
+    updatedBy: actor(),
+  }, { merge: true });
+}
+
 /** Statuses from pickup until processing starts (mirrors the server). */
 export const UPGRADABLE_STATUSES = ['order picked up', 'picked up', 'picked_up', 'reached laundry facility', 'reached_laundry'];
 
@@ -855,6 +886,11 @@ export async function deleteJuteBag(bagId) {
 
 const managerIssuesCol = collection(db, 'manager_issues');
 
+// Issues registered before this moment are hidden from the page. The records stay
+// in the database; only issues registered after this time are shown.
+// To show the old ones again, set this to 0.
+const ISSUES_HIDDEN_BEFORE_MS = Date.parse('2026-11-30T09:27:00Z');
+
 /** Subscribe to live updates of manager issues */
 export function subscribeManagerIssues(callback, onError) {
   const q = query(managerIssuesCol, limit(300));
@@ -866,7 +902,10 @@ export function subscribeManagerIssues(callback, onError) {
         ...data,
         createdAtDate: data.createdAt?.toDate ? data.createdAt.toDate() : (data.createdAt ? new Date(data.createdAt) : new Date()),
       };
-    }).sort((a, b) => b.createdAtDate - a.createdAtDate);
+    })
+      // A just-saved issue has no server time yet and counts as new.
+      .filter((i) => !i.createdAt || i.createdAtDate.getTime() >= ISSUES_HIDDEN_BEFORE_MS)
+      .sort((a, b) => b.createdAtDate - a.createdAtDate);
     callback(list);
   }, onError);
 }

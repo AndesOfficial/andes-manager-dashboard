@@ -20,8 +20,10 @@ const TABS = [
   { id: 'b2b', label: 'B2B', icon: Building2, title: 'B2B Entries' },
   { id: 'b2c', label: 'B2C', icon: Users, title: 'B2C Orders' },
   { id: 'issues', label: 'Issues', icon: AlertCircle, title: 'Operations Issues' },
-  { id: 'inventory', label: 'Inventory', icon: Boxes, title: 'Inventory' },
-  { id: 'archive', label: 'Archive', icon: Archive, title: 'Archive' },
+  // Hidden from the menu (the pages and their code are kept). To show them again,
+  // add these two entries back to this list:
+  //   { id: 'inventory', label: 'Inventory', icon: Boxes, title: 'Inventory' },
+  //   { id: 'archive', label: 'Archive', icon: Archive, title: 'Archive' },
 ];
 const DAY_TABS = ['overview', 'b2b', 'b2c'];
 

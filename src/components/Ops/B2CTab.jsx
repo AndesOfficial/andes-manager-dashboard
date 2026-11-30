@@ -3,13 +3,17 @@ import {
   Search, Loader2, CreditCard, AlertTriangle, Pencil, CheckCircle2, X,
   Copy, Check, Phone, Calendar, Clock, Sparkles, Bike, Plus, ArrowUpCircle, Trash2, Zap
 } from 'lucide-react';
-import { saveB2cVerification, saveStoreReceipt, updateB2cPayment, fetchPricesCatalog, upgradeB2cOrder, canUpgradeOrder, setB2cPriority } from '../../firebase';
+import { saveB2cVerification, saveStoreReceipt, updateB2cPayment, fetchPricesCatalog, upgradeB2cOrder, canUpgradeOrder, setB2cPriority, rescheduleB2cOrder, rescheduleLegFor } from '../../firebase';
 import { SERVICE_GROUPS, diffLines, num, round1, LEAD_SOURCE_TYPES, calculateB2cPrice } from '../../lib/orders';
 import {
   fmtKg, fmtDay, EmptyState, Sheet, StatusBadge, RowActions, ReasonSheet, HistoryList,
   STATUS_FILTERS, matchesFilter,
 } from './shared';
 import CreateWalkInOrderSheet from './CreateWalkInOrderSheet';
+
+// The B2C page offers only these status chips (B2B keeps the full list).
+const B2C_FILTER_IDS = ['all', 'todo', 'verified', 'cancelled'];
+const B2C_STATUS_FILTERS = STATUS_FILTERS.filter((f) => B2C_FILTER_IDS.includes(f.id));
 
 const groupLabel = Object.fromEntries(SERVICE_GROUPS.map((g) => [g.id, g.label]));
 const isKgLine = (l) => l.group === 'wash_fold' || l.group === 'wash_iron';
@@ -116,6 +120,86 @@ function EditPaymentSheet({ row, onClose }) {
 
         <button className="btn-primary" type="submit" disabled={saving} style={{ width: '100%' }}>
           {saving ? <Loader2 size={16} className="spin" /> : null} Save Payment Details
+        </button>
+      </form>
+    </Sheet>
+  );
+}
+
+const toIsoDay = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+
+/** Reschedule an order's pickup (before pickup) or delivery (after pickup). */
+function RescheduleSheet({ row, onClose }) {
+  const leg = rescheduleLegFor(row.orderStatus) || 'pickup';
+  const isDelivery = leg === 'delivery';
+  const current = isDelivery
+    ? (row.order?.dropTime || row.order?.dropSlot || row.order?.dropDate || '')
+    : (row.order?.pickupTime || row.order?.pickupSlot || row.order?.pickupDate || '');
+  const today = toIsoDay(new Date());
+  const max = toIsoDay(new Date(Date.now() + 14 * 86400000));
+  const [date, setDate] = useState('');
+  const [time, setTime] = useState('');
+  const [reason, setReason] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+
+  const submit = async (e) => {
+    e.preventDefault();
+    if (!date) { setError('Pick the new date.'); return; }
+    setSaving(true);
+    setError('');
+    try {
+      await rescheduleB2cOrder(row.id, { leg, date, time: time.trim(), reason: reason.trim() });
+      onClose();
+    } catch (err) {
+      console.error(err);
+      setError(err.message || 'Could not reschedule this order.');
+      setSaving(false);
+    }
+  };
+
+  return (
+    <Sheet title={`Reschedule ${isDelivery ? 'delivery' : 'pickup'} — ${row.customer}`} onClose={onClose}>
+      <form onSubmit={submit}>
+        <div style={{ marginBottom: 14 }}>
+          <div className="ops-muted">Order #{row.globalOrderNumber || row.id.slice(-6).toUpperCase()} · Status: {row.orderStatus || '—'}</div>
+          <div className="ops-muted">Current {isDelivery ? 'delivery' : 'pickup'}: {current || '—'}</div>
+          {!isDelivery && <div className="ops-muted">The delivery moves by the same number of days.</div>}
+        </div>
+
+        <div className="form-row">
+          <label className="form-label">New date</label>
+          <input className="form-input" type="date" min={today} max={max} value={date} onChange={(e) => setDate(e.target.value)} required />
+        </div>
+
+        <div className="form-row">
+          <label className="form-label">Time (optional)</label>
+          <input
+            className="form-input"
+            value={time}
+            onChange={(e) => setTime(e.target.value)}
+            placeholder="Leave empty to keep the current time window"
+          />
+        </div>
+
+        <div className="form-row">
+          <label className="form-label">Reason (optional)</label>
+          <input
+            className="form-input"
+            value={reason}
+            onChange={(e) => setReason(e.target.value)}
+            placeholder="e.g. Customer not available"
+          />
+        </div>
+
+        <div className="ops-muted" style={{ marginBottom: 12 }}>
+          The customer is asked to confirm the new {isDelivery ? 'delivery' : 'pickup'} time on WhatsApp.
+        </div>
+
+        {error && <div className="form-error" style={{ marginBottom: 12 }}>{error}</div>}
+
+        <button className="btn-primary" type="submit" disabled={saving} style={{ width: '100%' }}>
+          {saving ? <Loader2 size={16} className="spin" /> : null} Reschedule {isDelivery ? 'delivery' : 'pickup'}
         </button>
       </form>
     </Sheet>
@@ -511,7 +595,7 @@ function PriorityToggle({ row }) {
   );
 }
 
-function OrderRow({ row, highlight, isJustEdited, onEdit, onCancel, onEditPayment, onUpgrade }) {
+function OrderRow({ row, highlight, isJustEdited, onEdit, onCancel, onEditPayment, onUpgrade, onReschedule }) {
   const [busy, setBusy] = useState(false);
   const [copied, setCopied] = useState(false);
 
@@ -541,6 +625,11 @@ function OrderRow({ row, highlight, isJustEdited, onEdit, onCancel, onEditPaymen
             {copied ? <Check size={12} color="#16a34a" /> : <Copy size={12} style={{ opacity: 0.6 }} />}
           </button>
           <PriorityToggle row={row} />
+          {rescheduleLegFor(row.orderStatus) && (
+            <button type="button" className="chip" onClick={() => onReschedule(row)} title="Move the pickup or delivery to another day">
+              <Calendar size={12} /> Reschedule
+            </button>
+          )}
           {row.orderStatus && (
             <span className="b2c-order-status-badge">
               {row.orderStatus}
@@ -729,6 +818,7 @@ export default function B2CTab({ rows, focusId, range, initialFilter = 'all', ad
   const [editing, setEditing] = useState(null);
   const [editingPayment, setEditingPayment] = useState(null);
   const [upgrading, setUpgrading] = useState(null); // { row, upgrade|null }
+  const [rescheduling, setRescheduling] = useState(null); // order row
   const [cancelling, setCancelling] = useState(null);
   const [lastEditedId, setLastEditedId] = useState(null);
   const [pricesCatalog, setPricesCatalog] = useState({});
@@ -753,7 +843,7 @@ export default function B2CTab({ rows, focusId, range, initialFilter = 'all', ad
 
   const counts = useMemo(() => {
     return Object.fromEntries(
-      STATUS_FILTERS.map((f) => [f.id, rows.filter((r) => matchesFilter(r, f.id, lastEditedId)).length])
+      B2C_STATUS_FILTERS.map((f) => [f.id, rows.filter((r) => matchesFilter(r, f.id, lastEditedId)).length])
     );
   }, [rows, lastEditedId]);
 
@@ -823,19 +913,11 @@ export default function B2CTab({ rows, focusId, range, initialFilter = 'all', ad
               These orders from earlier dates have not been delivered yet.
             </div>
           </div>
-          <button
-            type="button"
-            className={`chip ${filter === 'delayed' ? 'chip-active' : ''}`}
-            onClick={() => setFilter(filter === 'delayed' ? 'all' : 'delayed')}
-            style={{ background: '#fff', color: '#b91c1c', border: '1px solid #fca5a5', fontWeight: 700 }}
-          >
-            {filter === 'delayed' ? 'Show All Orders' : `View Delayed (${delayedCount})`}
-          </button>
         </div>
       )}
 
       <div className="chip-row scroll">
-        {STATUS_FILTERS.map((f) => (
+        {B2C_STATUS_FILTERS.map((f) => (
           <button key={f.id} className={`chip ${filter === f.id ? 'chip-active' : ''}`} onClick={() => setFilter(f.id)}>
             {f.label} ({counts[f.id] ?? 0})
           </button>
@@ -893,6 +975,7 @@ export default function B2CTab({ rows, focusId, range, initialFilter = 'all', ad
               onCancel={setCancelling}
               onEditPayment={setEditingPayment}
               onUpgrade={(row, upgrade) => setUpgrading({ id: row.id, upgrade })}
+              onReschedule={setRescheduling}
             />
           ))}
         </div>
@@ -915,6 +998,9 @@ export default function B2CTab({ rows, focusId, range, initialFilter = 'all', ad
         />
       )}
       {liveEditingPayment && <EditPaymentSheet row={liveEditingPayment} onClose={() => setEditingPayment(null)} />}
+      {rescheduling && rows.find((r) => r.id === rescheduling.id) && (
+        <RescheduleSheet row={rows.find((r) => r.id === rescheduling.id)} onClose={() => setRescheduling(null)} />
+      )}
       {cancelling && (
         <ReasonSheet
           title={`Cancel ${cancelling.customer}'s order record`}
