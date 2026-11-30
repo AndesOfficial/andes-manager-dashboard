@@ -34,9 +34,12 @@ const B2C_STAGES = [
   { id: 'pickedup', label: 'Picked up' },
   { id: 'delivered', label: 'Delivered' },
 ];
+// The subscription orders have the same three lists as regular orders (ids start with "sub-").
 const SUB_VIEWS = [
   { id: 'subscribers', label: 'Subscribers' },
-  { id: 'suborders', label: 'Orders' },
+  { id: 'sub-placed', label: 'Order placed' },
+  { id: 'sub-pickedup', label: 'Picked up' },
+  { id: 'sub-delivered', label: 'Delivered' },
 ];
 const istDay = (ms) => new Date(ms + 5.5 * 3600e3).toISOString().slice(0, 10);
 
@@ -90,7 +93,8 @@ export default function App() {
     if (t === 'b2c') {
       const target = id && data.b2cRows.find((r) => r.id === id);
       const st = target ? stageOf(target) : 'placed';
-      setB2cStage(target && isSubscriptionRow(target) ? 'suborders' : st === 'cancelled' ? 'placed' : st);
+      const base = st === 'cancelled' ? 'placed' : st;
+      setB2cStage(target && isSubscriptionRow(target) ? `sub-${base}` : base);
     }
   };
 
@@ -165,12 +169,14 @@ export default function App() {
   const subRows = data.b2cRows.filter((r) => isSubscriptionRow(r));
   const stageCounts = { placed: 0, pickedup: 0, delivered: 0 };
   regularRows.forEach((r) => { const st = stageOf(r); if (stageCounts[st] !== undefined) stageCounts[st] += 1; });
-  const subOrderCount = subRows.filter((r) => stageOf(r) !== 'cancelled').length;
+  const subStageCounts = { placed: 0, pickedup: 0, delivered: 0 };
+  subRows.forEach((r) => { const st = stageOf(r); if (subStageCounts[st] !== undefined) subStageCounts[st] += 1; });
+  const isSubOrdersView = b2cStage.startsWith('sub-');
   const subscriptionRevenue = (() => {
     const inRange = (subsLight || []).filter((s) => s.startMs && istDay(s.startMs) >= range.from && istDay(s.startMs) <= range.to);
     return { amount: inRange.reduce((t, s) => t + (s.amount || 0), 0), count: inRange.length, loaded: subsLight !== null };
   })();
-  const isRegularView = b2cStage !== 'subscribers' && b2cStage !== 'suborders';
+  const isRegularView = b2cStage !== 'subscribers';
   const addButton = tab === 'b2b' ? (
     <button className="btn-action-primary" onClick={() => setAdding(true)}>
       <Plus size={16} /><span>Add B2B entry</span>
@@ -211,7 +217,7 @@ export default function App() {
                     {SUB_VIEWS.map((s) => (
                       <button key={s.id} className={`menu-sub-item ${b2cStage === s.id ? 'active' : ''}`} onClick={() => { setB2cStage(s.id); setFocusId(null); }}>
                         <span>{s.label}</span>
-                        <span className="menu-sub-count">{s.id === 'subscribers' ? (subsLight ? subsLight.length : '…') : subOrderCount}</span>
+                        <span className="menu-sub-count">{s.id === 'subscribers' ? (subsLight ? subsLight.length : '…') : subStageCounts[s.id.slice(4)]}</span>
                       </button>
                     ))}
                   </div>
@@ -264,7 +270,7 @@ export default function App() {
           <nav className="mobile-tabs mobile-subtabs" style={{ overflowX: 'auto' }}>
             {[...B2C_STAGES, ...SUB_VIEWS].map((s) => (
               <button key={s.id} className={`mobile-tab-btn ${b2cStage === s.id ? 'active' : ''}`} style={{ whiteSpace: 'nowrap', padding: '8px 10px' }} onClick={() => { setB2cStage(s.id); setFocusId(null); }}>
-                {s.id === 'subscribers' ? 'Subscribers' : s.id === 'suborders' ? 'Sub orders' : s.label}
+                {s.id.startsWith('sub-') ? `Sub: ${s.label}` : s.label}
               </button>
             ))}
           </nav>
@@ -285,12 +291,12 @@ export default function App() {
               <SubscribersTab />
             ) : tab === 'b2c' ? (
               <B2CTab
-                rows={b2cStage === 'suborders' ? subRows : regularRows}
+                rows={isSubOrdersView ? subRows : regularRows}
                 focusId={focusId}
                 range={range}
                 initialFilter={b2cFilter}
-                stage={b2cStage === 'suborders' ? 'all' : b2cStage}
-                onStageChange={setB2cStage}
+                stage={isSubOrdersView ? b2cStage.slice(4) : b2cStage}
+                onStageChange={(s) => setB2cStage(isSubOrdersView ? `sub-${s}` : s)}
                 addingWalkIn={addingWalkIn}
                 onAddWalkInClose={() => setAddingWalkIn(false)}
               />
