@@ -11,6 +11,9 @@ import {
 } from './shared';
 import CreateWalkInOrderSheet from './CreateWalkInOrderSheet';
 
+// The red "N Active Orders Delayed" banner is hidden for now. Set to true to show it again.
+const SHOW_DELAYED_BANNER = false;
+
 // The B2C page offers only these status chips (B2B keeps the full list).
 const B2C_FILTER_IDS = ['all', 'todo', 'verified', 'cancelled'];
 const B2C_STATUS_FILTERS = STATUS_FILTERS.filter((f) => B2C_FILTER_IDS.includes(f.id));
@@ -902,7 +905,7 @@ export default function B2CTab({ rows, focusId, range, initialFilter = 'all', ad
         </div>
       </div>
 
-      {delayedCount > 0 && (
+      {SHOW_DELAYED_BANNER && delayedCount > 0 && (
         <div className="delayed-banner">
           <div>
             <div className="delayed-banner-title">
