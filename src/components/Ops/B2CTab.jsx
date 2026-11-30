@@ -3,7 +3,7 @@ import {
   Search, Loader2, CreditCard, AlertTriangle, Pencil, CheckCircle2, X,
   Copy, Check, Phone, Calendar, Clock, Sparkles, Bike, Plus, ArrowUpCircle, Trash2, Zap
 } from 'lucide-react';
-import { saveB2cVerification, saveStoreReceipt, updateB2cPayment, fetchPricesCatalog, upgradeB2cOrder, canUpgradeOrder, setB2cPriority, rescheduleB2cOrder, rescheduleLegFor } from '../../firebase';
+import { saveB2cVerification, saveStoreReceipt, updateB2cPayment, fetchPricesCatalog, upgradeB2cOrder, canUpgradeOrder, setB2cPriority, rescheduleB2cOrder, rescheduleLegFor, setB2cDelay, assignRiderToOrder, editOrderDetails, fetchActiveRiders, changeOrderStatus, MANUAL_STATUSES } from '../../firebase';
 import { SERVICE_GROUPS, diffLines, num, round1, LEAD_SOURCE_TYPES, calculateB2cPrice } from '../../lib/orders';
 import {
   fmtKg, fmtDay, EmptyState, Sheet, StatusBadge, RowActions, ReasonSheet, HistoryList,
@@ -48,13 +48,16 @@ function EditPaymentSheet({ row, onClose }) {
     }
   };
 
+  // Only two methods can be chosen. An old order that was paid another way
+  // (wallet, card...) keeps its own method in the list so saving doesn't relabel it.
   const METHODS = [
-    { id: 'cod', label: 'Cash on Delivery (COD)' },
-    { id: 'upi', label: 'UPI (GPay / PhonePe / Paytm)' },
-    { id: 'online', label: 'Online / App Payment' },
-    { id: 'card', label: 'Credit / Debit Card' },
-    { id: 'wallet', label: 'Wallet' },
+    { id: 'cod', label: 'Pay on Delivery' },
+    { id: 'online', label: 'Pay Online' },
   ];
+  const currentMethod = row.payment?.method;
+  if (currentMethod && !METHODS.some((m) => m.id === currentMethod)) {
+    METHODS.push({ id: currentMethod, label: row.payment?.methodLabel || String(currentMethod) });
+  }
 
   return (
     <Sheet title={`Edit Payment — ${row.customer}`} onClose={onClose}>
@@ -132,6 +135,226 @@ function EditPaymentSheet({ row, onClose }) {
 const toIsoDay = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 
 /** Reschedule an order's pickup (before pickup) or delivery (after pickup). */
+/** Assign or reassign the order to any active rider. */
+function AssignRiderSheet({ row, onClose }) {
+  const [riders, setRiders] = useState(null);
+  const [riderId, setRiderId] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+  const currentId = row.order?.riderId || '';
+
+  useEffect(() => {
+    fetchActiveRiders().then((r) => setRiders(r || [])).catch(() => setRiders([]));
+  }, []);
+
+  const save = async () => {
+    const rider = (riders || []).find((r) => r.id === riderId);
+    if (!rider) { setError('Pick a rider.'); return; }
+    setSaving(true); setError('');
+    try {
+      await assignRiderToOrder(row.id, rider.id, rider.name);
+      onClose();
+    } catch (err) {
+      console.error(err);
+      setError(err.message || 'Could not assign the rider.');
+      setSaving(false);
+    }
+  };
+
+  return (
+    <Sheet title={`${currentId ? 'Reassign' : 'Assign'} rider — ${row.customer}`} onClose={onClose}>
+      <div style={{ marginBottom: 14 }}>
+        <div className="ops-muted">Order #{row.globalOrderNumber || row.id.slice(-6).toUpperCase()} · Status: {row.orderStatus || '—'}</div>
+        <div className="ops-muted">Now with: {typeof row.pickupRider === 'string' ? row.pickupRider : typeof row.riderName === 'string' ? row.riderName : 'Not assigned'}</div>
+        <div className="ops-muted">The new rider is alerted; the old rider is told the order moved.</div>
+      </div>
+      <div className="form-row">
+        <label className="form-label">Rider</label>
+        {riders === null ? (
+          <div className="ops-muted"><Loader2 size={14} className="spin" /> Loading riders…</div>
+        ) : (
+          <select className="form-input" value={riderId} onChange={(e) => setRiderId(e.target.value)}>
+            <option value="">Select a rider</option>
+            {riders.map((r) => (
+              <option key={r.id} value={r.id} disabled={r.id === currentId}>
+                {r.name}{r.onDuty ? '' : ' (off duty)'} · {r.activeCount} open{r.id === currentId ? ' · current' : ''}
+              </option>
+            ))}
+          </select>
+        )}
+      </div>
+      {error && <div className="form-error" style={{ marginBottom: 12 }}>{error}</div>}
+      <button className="btn-primary" type="button" disabled={saving || riders === null} style={{ width: '100%' }} onClick={save}>
+        {saving ? <Loader2 size={16} className="spin" /> : null} {currentId ? 'Reassign rider' : 'Assign rider'}
+      </button>
+    </Sheet>
+  );
+}
+
+/** Set the order's status by hand, for when the rider can't or the app is stuck. */
+function StatusSheet({ row, onClose }) {
+  const current = String(row.orderStatus || '').toLowerCase().trim().replace(/_/g, ' ');
+  const [status, setStatus] = useState('');
+  const [reason, setReason] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+
+  const save = async () => {
+    if (!status) { setError('Pick the new status.'); return; }
+    if (status === 'delivered' && !window.confirm('Mark this order as delivered? It will be finished and the rider is told it was completed.')) return;
+    setSaving(true); setError('');
+    try {
+      await changeOrderStatus(row.id, status, reason.trim());
+      onClose();
+    } catch (err) {
+      console.error(err);
+      setError(err.message || 'Could not change the status.');
+      setSaving(false);
+    }
+  };
+
+  return (
+    <Sheet title={`Change status — ${row.customer}`} onClose={onClose}>
+      <div style={{ marginBottom: 14 }}>
+        <div className="ops-muted">Order #{row.globalOrderNumber || row.id.slice(-6).toUpperCase()} · Now: {row.orderStatus || '—'}</div>
+        <div className="ops-muted">The customer sees the new status in their app. To cancel an order use Cancel.</div>
+      </div>
+      <div className="form-row">
+        <label className="form-label">New status</label>
+        <select className="form-input" value={status} onChange={(e) => setStatus(e.target.value)}>
+          <option value="">Select a status</option>
+          {MANUAL_STATUSES.map((s) => (
+            <option key={s} value={s} disabled={s === current}>{s}{s === current ? ' (current)' : ''}</option>
+          ))}
+        </select>
+      </div>
+      <div className="form-row">
+        <label className="form-label">Reason (optional)</label>
+        <input className="form-input" value={reason} onChange={(e) => setReason(e.target.value)} placeholder="e.g. Rider app was stuck" />
+      </div>
+      {error && <div className="form-error" style={{ marginBottom: 12 }}>{error}</div>}
+      <button className="btn-primary" type="button" disabled={saving} style={{ width: '100%' }} onClick={save}>
+        {saving ? <Loader2 size={16} className="spin" /> : null} Change status
+      </button>
+    </Sheet>
+  );
+}
+
+/** Change the pickup / delivery dates and time windows of an open order, with no limits. */
+function EditDetailsSheet({ row, onClose }) {
+  const [pickupDate, setPickupDate] = useState(row.pickupDay || '');
+  const [dropDate, setDropDate] = useState(row.dropDay || '');
+  const [pickupSlot, setPickupSlot] = useState('');
+  const [dropSlot, setDropSlot] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+
+  const save = async (e) => {
+    e.preventDefault();
+    const patch = {};
+    const parts = [];
+    if (pickupDate && pickupDate !== row.pickupDay) { patch.pickupDate = pickupDate; parts.push(`pickup ${row.pickupDay || '—'} → ${pickupDate}`); }
+    if (dropDate && dropDate !== row.dropDay) { patch.dropDate = dropDate; parts.push(`delivery ${row.dropDay || '—'} → ${dropDate}`); }
+    if (pickupSlot.trim()) { patch.pickupSlot = pickupSlot.trim(); parts.push(`pickup time ${pickupSlot.trim()}`); }
+    if (dropSlot.trim()) { patch.dropSlot = dropSlot.trim(); parts.push(`delivery time ${dropSlot.trim()}`); }
+    if (!parts.length) { setError('Change at least one date or time.'); return; }
+    setSaving(true); setError('');
+    try {
+      await editOrderDetails(row.id, patch, `Edited: ${parts.join(', ')}`);
+      onClose();
+    } catch (err) {
+      console.error(err);
+      setError(err.message || 'Could not save the changes.');
+      setSaving(false);
+    }
+  };
+
+  return (
+    <Sheet title={`Edit order — ${row.customer}`} onClose={onClose}>
+      <form onSubmit={save}>
+        <div style={{ marginBottom: 14 }}>
+          <div className="ops-muted">Order #{row.globalOrderNumber || row.id.slice(-6).toUpperCase()} · Status: {row.orderStatus || '—'}</div>
+          <div className="ops-muted">Changes any date, with no limit. The customer is not asked to confirm. To change the amount use Edit Payment; to change items use Edit.</div>
+        </div>
+        <div className="form-row two-col">
+          <div>
+            <label className="form-label">Pickup date</label>
+            <input className="form-input" type="date" value={pickupDate} onChange={(e) => setPickupDate(e.target.value)} />
+          </div>
+          <div>
+            <label className="form-label">Pickup time (optional)</label>
+            <input className="form-input" value={pickupSlot} onChange={(e) => setPickupSlot(e.target.value)} placeholder={typeof row.pickupSlot === 'string' && row.pickupSlot ? row.pickupSlot : '6:00 PM - 10:00 PM'} />
+          </div>
+        </div>
+        <div className="form-row two-col">
+          <div>
+            <label className="form-label">Delivery date</label>
+            <input className="form-input" type="date" value={dropDate} onChange={(e) => setDropDate(e.target.value)} />
+          </div>
+          <div>
+            <label className="form-label">Delivery time (optional)</label>
+            <input className="form-input" value={dropSlot} onChange={(e) => setDropSlot(e.target.value)} placeholder={typeof row.dropSlot === 'string' && row.dropSlot ? row.dropSlot : '6:00 PM - 10:00 PM'} />
+          </div>
+        </div>
+        {error && <div className="form-error" style={{ marginBottom: 12 }}>{error}</div>}
+        <button className="btn-primary" type="submit" disabled={saving} style={{ width: '100%' }}>
+          {saving ? <Loader2 size={16} className="spin" /> : null} Save changes
+        </button>
+      </form>
+    </Sheet>
+  );
+}
+
+/** "Is this order delayed?" then "when will it be delivered?". Shows a Delayed tag with that date on the card. */
+function DelaySheet({ row, onClose }) {
+  const existing = row.managerDelay?.deliveryDate || '';
+  const today = toIsoDay(new Date());
+  const [date, setDate] = useState(existing);
+  const [reason, setReason] = useState(row.managerDelay?.reason || '');
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+
+  const save = async (clear) => {
+    if (!clear && !date) { setError('Enter the date it will be delivered.'); return; }
+    setSaving(true);
+    setError('');
+    try {
+      await setB2cDelay(row.id, clear ? '' : date, reason.trim());
+      onClose();
+    } catch (err) {
+      console.error(err);
+      setError(err.message || 'Could not save the delay.');
+      setSaving(false);
+    }
+  };
+
+  return (
+    <Sheet title={`Delayed order — ${row.customer}`} onClose={onClose}>
+      <div style={{ marginBottom: 14 }}>
+        <div className="ops-muted">Order #{row.globalOrderNumber || row.id.slice(-6).toUpperCase()} · Status: {row.orderStatus || '—'}</div>
+        <div className="ops-muted">This is a note for the team. The customer's order and the rider are not changed.</div>
+      </div>
+      <div className="form-row">
+        <label className="form-label">Is this order delayed? When will it be delivered?</label>
+        <input className="form-input" type="date" min={today} value={date} onChange={(e) => setDate(e.target.value)} />
+      </div>
+      <div className="form-row">
+        <label className="form-label">Reason (optional)</label>
+        <input className="form-input" value={reason} onChange={(e) => setReason(e.target.value)} placeholder="e.g. Machine breakdown" />
+      </div>
+      {error && <div className="form-error" style={{ marginBottom: 12 }}>{error}</div>}
+      <button className="btn-primary" type="button" disabled={saving} style={{ width: '100%' }} onClick={() => save(false)}>
+        {saving ? <Loader2 size={16} className="spin" /> : null} Mark as delayed
+      </button>
+      {existing && (
+        <button className="btn-ghost" type="button" disabled={saving} style={{ width: '100%', marginTop: 8 }} onClick={() => save(true)}>
+          Remove delay
+        </button>
+      )}
+    </Sheet>
+  );
+}
+
 function RescheduleSheet({ row, onClose }) {
   const leg = rescheduleLegFor(row.orderStatus) || 'pickup';
   const isDelivery = leg === 'delivery';
@@ -598,7 +821,7 @@ function PriorityToggle({ row }) {
   );
 }
 
-function OrderRow({ row, highlight, isJustEdited, onEdit, onCancel, onEditPayment, onUpgrade, onReschedule }) {
+function OrderRow({ row, highlight, isJustEdited, onEdit, onCancel, onEditPayment, onUpgrade, onReschedule, onDelay, onAssign, onEditDetails, onChangeStatus }) {
   const [busy, setBusy] = useState(false);
   const [copied, setCopied] = useState(false);
 
@@ -633,6 +856,21 @@ function OrderRow({ row, highlight, isJustEdited, onEdit, onCancel, onEditPaymen
               <Calendar size={12} /> Reschedule
             </button>
           )}
+          {!isClosedOrder(row.orderStatus) && (
+            <button type="button" className="chip" onClick={() => onEditDetails(row)} title="Change the pickup / delivery dates and times">
+              <Pencil size={12} /> Edit dates
+            </button>
+          )}
+          {!isClosedOrder(row.orderStatus) && (
+            <button type="button" className="chip" onClick={() => onChangeStatus(row)} title="Set the order's status by hand">
+              Change status
+            </button>
+          )}
+          {!isClosedOrder(row.orderStatus) && (
+            <button type="button" className="chip" onClick={() => onDelay(row)} title="Mark this order as delayed and enter the new delivery date">
+              <AlertTriangle size={12} /> Delayed
+            </button>
+          )}
           {row.orderStatus && (
             <span className="b2c-order-status-badge">
               {row.orderStatus}
@@ -660,7 +898,12 @@ function OrderRow({ row, highlight, isJustEdited, onEdit, onCancel, onEditPaymen
           )}
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-          {row.isDelayed && (
+          {row.managerDelay && !isClosedOrder(row.orderStatus) && (
+            <span className="badge badge-delayed" title={row.managerDelay.reason || 'Marked delayed by the team'}>
+              <AlertTriangle size={12} /> Delayed · delivery {fmtDay(row.managerDelay.deliveryDate)}
+            </span>
+          )}
+          {row.isDelayed && !row.managerDelay && (
             <span className="badge badge-delayed" title={`Active order not delivered yet. Scheduled: ${fmtDay(row.dropDay || row.pickupDay)}`}>
               <AlertTriangle size={12} /> Delayed by {row.delayedDays} {row.delayedDays === 1 ? 'day' : 'days'}
             </span>
@@ -711,6 +954,11 @@ function OrderRow({ row, highlight, isJustEdited, onEdit, onCancel, onEditPaymen
         <span className="b2c-schedule-item" title="Rider who picked up this order">
           <Bike size={13} style={{ color: '#7c3aed' }} />
           <span>Rider: <strong style={{ color: '#1e293b' }}>{typeof row.pickupRider === 'string' ? row.pickupRider : typeof row.riderName === 'string' ? row.riderName : 'Not assigned'}</strong></span>
+          {!isClosedOrder(row.orderStatus) && (
+            <button type="button" className="chip" style={{ marginLeft: 6 }} onClick={() => onAssign(row)} title="Assign or reassign the rider">
+              {row.order?.riderId ? 'Reassign' : 'Assign rider'}
+            </button>
+          )}
           {typeof row.riderPhone === 'string' && row.riderPhone && (
             <a href={`tel:${row.riderPhone}`} style={{ color: '#2563eb', marginLeft: 4 }} title={`Call rider (${row.riderPhone})`}>
               📞
@@ -767,9 +1015,6 @@ function OrderRow({ row, highlight, isJustEdited, onEdit, onCancel, onEditPaymen
       {/* 5b. Free service upgrades */}
       <UpgradeList row={row} onUpgrade={onUpgrade} />
 
-      {/* 5c. Pickup -> store receipt */}
-      <ReceiptStrip row={row} />
-
       {/* 6. Payment Status and Edit Action */}
       <div className="ops-payment-wrap">
         <div className="ops-payment-info">
@@ -822,6 +1067,13 @@ export default function B2CTab({ rows, focusId, range, initialFilter = 'all', ad
   const [editingPayment, setEditingPayment] = useState(null);
   const [upgrading, setUpgrading] = useState(null); // { row, upgrade|null }
   const [rescheduling, setRescheduling] = useState(null); // order row
+  const [delaying, setDelaying] = useState(null); // order row
+  const [assigning, setAssigning] = useState(null); // order row
+  const [changingStatus, setChangingStatus] = useState(null); // order row
+  const [editingDetails, setEditingDetails] = useState(null); // order row
+  // Two tabs: orders still to be picked up ("placed") and orders already picked up.
+  const [stage, setStage] = useState('placed');
+  const inStage = (r) => (stage === 'pickedup' ? !!r.pickedUp : !r.pickedUp);
   const [cancelling, setCancelling] = useState(null);
   const [lastEditedId, setLastEditedId] = useState(null);
   const [pricesCatalog, setPricesCatalog] = useState({});
@@ -839,6 +1091,8 @@ export default function B2CTab({ rows, focusId, range, initialFilter = 'all', ad
     if (!focusId) return;
     setFilter('all');
     setLeadFilter('all');
+    const target = rows.find((r) => r.id === focusId);
+    if (target) setStage(target.pickedUp ? 'pickedup' : 'placed');
     requestAnimationFrame(() => document.getElementById(`b2c-${focusId}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' }));
   }, [focusId]);
 
@@ -846,9 +1100,14 @@ export default function B2CTab({ rows, focusId, range, initialFilter = 'all', ad
 
   const counts = useMemo(() => {
     return Object.fromEntries(
-      B2C_STATUS_FILTERS.map((f) => [f.id, rows.filter((r) => matchesFilter(r, f.id, lastEditedId)).length])
+      B2C_STATUS_FILTERS.map((f) => [f.id, rows.filter((r) => inStage(r) && matchesFilter(r, f.id, lastEditedId)).length])
     );
-  }, [rows, lastEditedId]);
+  }, [rows, lastEditedId, stage]);
+
+  const stageCounts = useMemo(() => {
+    const live = rows.filter((r) => !matchesFilter(r, 'cancelled'));
+    return { placed: live.filter((r) => !r.pickedUp).length, pickedup: live.filter((r) => r.pickedUp).length };
+  }, [rows]);
 
   const delayedCount = useMemo(() => rows.filter((r) => r.isDelayed && !matchesFilter(r, 'cancelled')).length, [rows]);
 
@@ -868,6 +1127,7 @@ export default function B2CTab({ rows, focusId, range, initialFilter = 'all', ad
   const list = useMemo(() => {
     const q = search.trim().toLowerCase();
     return rows.filter((r) => {
+      if (!inStage(r) && r.id !== lastEditedId) return false;
       if (!matchesFilter(r, filter, lastEditedId)) return false;
 
       // Filter by date range:
@@ -890,7 +1150,7 @@ export default function B2CTab({ rows, focusId, range, initialFilter = 'all', ad
         return false;
       return true;
     });
-  }, [rows, search, filter, leadFilter, range, lastEditedId]);
+  }, [rows, search, filter, leadFilter, range, lastEditedId, stage]);
 
   // Keep the open sheets on live rows.
   const liveEditing = editing && rows.find((r) => r.id === editing.id);
@@ -919,7 +1179,15 @@ export default function B2CTab({ rows, focusId, range, initialFilter = 'all', ad
         </div>
       )}
 
-      <div className="chip-row scroll">
+      <div className="chip-row">
+        <button className={`chip ${stage === 'placed' ? 'chip-active' : ''}`} onClick={() => setStage('placed')}>
+          Order placed ({stageCounts.placed})
+        </button>
+        <button className={`chip ${stage === 'pickedup' ? 'chip-active' : ''}`} onClick={() => setStage('pickedup')}>
+          Picked up ({stageCounts.pickedup})
+        </button>
+      </div>
+      <div className="chip-row scroll" style={{ marginTop: 8 }}>
         {B2C_STATUS_FILTERS.map((f) => (
           <button key={f.id} className={`chip ${filter === f.id ? 'chip-active' : ''}`} onClick={() => setFilter(f.id)}>
             {f.label} ({counts[f.id] ?? 0})
@@ -979,6 +1247,10 @@ export default function B2CTab({ rows, focusId, range, initialFilter = 'all', ad
               onEditPayment={setEditingPayment}
               onUpgrade={(row, upgrade) => setUpgrading({ id: row.id, upgrade })}
               onReschedule={setRescheduling}
+              onDelay={setDelaying}
+              onAssign={setAssigning}
+              onEditDetails={setEditingDetails}
+              onChangeStatus={setChangingStatus}
             />
           ))}
         </div>
@@ -1003,6 +1275,18 @@ export default function B2CTab({ rows, focusId, range, initialFilter = 'all', ad
       {liveEditingPayment && <EditPaymentSheet row={liveEditingPayment} onClose={() => setEditingPayment(null)} />}
       {rescheduling && rows.find((r) => r.id === rescheduling.id) && (
         <RescheduleSheet row={rows.find((r) => r.id === rescheduling.id)} onClose={() => setRescheduling(null)} />
+      )}
+      {changingStatus && rows.find((r) => r.id === changingStatus.id) && (
+        <StatusSheet row={rows.find((r) => r.id === changingStatus.id)} onClose={() => setChangingStatus(null)} />
+      )}
+      {assigning && rows.find((r) => r.id === assigning.id) && (
+        <AssignRiderSheet row={rows.find((r) => r.id === assigning.id)} onClose={() => setAssigning(null)} />
+      )}
+      {editingDetails && rows.find((r) => r.id === editingDetails.id) && (
+        <EditDetailsSheet row={rows.find((r) => r.id === editingDetails.id)} onClose={() => setEditingDetails(null)} />
+      )}
+      {delaying && rows.find((r) => r.id === delaying.id) && (
+        <DelaySheet row={rows.find((r) => r.id === delaying.id)} onClose={() => setDelaying(null)} />
       )}
       {cancelling && (
         <ReasonSheet

@@ -506,6 +506,8 @@ export function buildB2cRow(order, verification, categories, referenceDay = istD
     createdAt: order.createdAt || null,
     delayedDays,
     isDelayed,
+    // Set by a manager with the Delayed button: the new delivery date.
+    managerDelay: v.managerDelay?.deliveryDate ? v.managerDelay : null,
     isDelivered,
     pickedUp,
     pickedBags,

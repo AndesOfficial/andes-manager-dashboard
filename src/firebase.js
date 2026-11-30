@@ -18,6 +18,7 @@ import {
   runTransaction,
   arrayRemove,
   arrayUnion,
+  deleteField,
 } from 'firebase/firestore';
 import {
   getAuth,
@@ -345,6 +346,60 @@ export async function rescheduleB2cOrder(orderId, { leg, date, time = '', reason
   const text = `${leg === 'delivery' ? 'Delivery' : 'Pickup'} moved to ${date}${time ? ` (${time})` : ''}${reason ? ` — ${reason}` : ''}`;
   await setDoc(doc(verCol, orderId), {
     history: arrayUnion(historyEntry('reschedule', text)),
+    updatedAt: serverTimestamp(),
+    updatedBy: actor(),
+  }, { merge: true });
+}
+
+/** Statuses a manager can set by hand (cancelling stays on the Cancel button). */
+export const MANUAL_STATUSES = [
+  'pending', 'pickup partner on the way', 'order picked up', 'reached laundry facility', 'processing',
+  'ready for delivery', 'delivery partner on the way', 'out for delivery', 'delivered',
+];
+
+/** Sets the order's status by hand (managerUpdateOrderStatus). Marking it delivered also finishes it. */
+export async function changeOrderStatus(orderId, status, reason = '') {
+  await httpsCallable(functions, 'managerUpdateOrderStatus')({ orderId, status, reason });
+  await setDoc(doc(verCol, orderId), {
+    history: arrayUnion(historyEntry('status_change', `Status set to "${status}"${reason ? ` — ${reason}` : ''}`)),
+    updatedAt: serverTimestamp(),
+    updatedBy: actor(),
+  }, { merge: true });
+}
+
+/** Assigns (or reassigns) the order to a rider; the rider is notified, the old rider told. */
+export async function assignRiderToOrder(orderId, riderId, riderName = '') {
+  await httpsCallable(functions, 'managerAssignOrder')({ orderId, riderId });
+  await setDoc(doc(verCol, orderId), {
+    history: arrayUnion(historyEntry('assign_rider', `Assigned to ${riderName || riderId}`)),
+    updatedAt: serverTimestamp(),
+    updatedBy: actor(),
+  }, { merge: true });
+}
+
+/**
+ * Edits the pickup / delivery dates and time windows with no limits and no customer
+ * confirmation (managerEditOrder). Send only what changed: { pickupDate, dropDate, pickupSlot, dropSlot }.
+ */
+export async function editOrderDetails(orderId, patch, summary = '') {
+  await httpsCallable(functions, 'managerEditOrder')({ orderId, ...patch });
+  await setDoc(doc(verCol, orderId), {
+    history: arrayUnion(historyEntry('edit_details', summary || 'Order details edited')),
+    updatedAt: serverTimestamp(),
+    updatedBy: actor(),
+  }, { merge: true });
+}
+
+/**
+ * Marks an order as delayed with the date it will now be delivered (manager
+ * note only: the customer's order and the rider are not touched). Pass
+ * date = '' to clear the delay.
+ */
+export async function setB2cDelay(orderId, date, reason = '') {
+  const clear = !date;
+  await setDoc(doc(verCol, orderId), {
+    managerDelay: clear ? deleteField() : { deliveryDate: date, reason, at: new Date().toISOString(), by: actor() },
+    history: arrayUnion(historyEntry(clear ? 'delay_cleared' : 'delayed', clear ? 'Delay removed' : `Marked delayed — will be delivered on ${date}${reason ? ` (${reason})` : ''}`)),
     updatedAt: serverTimestamp(),
     updatedBy: actor(),
   }, { merge: true });

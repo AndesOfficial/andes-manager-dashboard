@@ -7,6 +7,9 @@ import {
   STATUS_FILTERS, matchesFilter,
 } from './shared';
 
+// Same four status chips as the B2C page.
+const B2B_STATUS_FILTERS = STATUS_FILTERS.filter((f) => ['all', 'todo', 'verified', 'cancelled'].includes(f.id));
+
 const EDIT_FIELDS = [
   ['kg', 'KG'],
   ['clothes', 'Clothes'],
@@ -74,13 +77,18 @@ const datesBetween = (from, to) => {
 };
 const MAX_RANGE_DAYS = 62;
 
-function EntrySheet({ entry, defaultDate, defaultClient, clients, properties = [], onClose, onDelete }) {
+function EntrySheet({ entry, defaultDate, defaultFrom, defaultTo, defaultClient, clients, properties = [], onClose, onDelete }) {
   const isEdit = !!entry;
+  // A new entry starts on the dates picked at the top of the page: a range when
+  // more than one day is selected (up to the 62-day limit), else that one day.
+  const dayMs = (d) => Date.parse(`${d}T00:00:00Z`);
+  const spanDays = defaultFrom && defaultTo ? Math.round((dayMs(defaultTo) - dayMs(defaultFrom)) / 86400000) + 1 : 1;
+  const startsAsRange = spanDays > 1 && spanDays <= MAX_RANGE_DAYS;
   const areaOf = useMemo(() => Object.fromEntries(properties.map((p) => [p.name, p.area || ''])), [properties]);
   const [form, setForm] = useState(() => entry
     ? { ...entry, items: entry.items || [], students: entry.students ?? '', photoUrl: entry.photoUrl || '' }
-    : { client: defaultClient || clients[0] || '', date: defaultDate, batchNo: '1', kg: '', clothes: '', students: '', photoUrl: '', items: [], note: '',
-        isRange: false, to: defaultDate, skipSundays: false });
+    : { client: defaultClient || clients[0] || '', date: startsAsRange ? defaultFrom : defaultDate, batchNo: '1', kg: '', clothes: '', students: '', photoUrl: '', items: [], note: '',
+        isRange: startsAsRange, to: startsAsRange ? defaultTo : defaultDate, skipSundays: false });
   const [photoFile, setPhotoFile] = useState(null);
   const [photoPreview, setPhotoPreview] = useState(() => entry?.photoUrl || '');
   const [uploadingPhoto, setUploadingPhoto] = useState(false);
@@ -255,17 +263,11 @@ function EntrySheet({ entry, defaultDate, defaultClient, clients, properties = [
             </label>
           </div>
         )}
-        <div className="form-row two-col">
-          <div>
-            <label className="form-label">Client / property</label>
-            <select className="form-input" value={form.client} onChange={(e) => set('client', e.target.value)}>
-              {clients.map((c) => <option key={c} value={c}>{areaOf[c] ? `${c} · ${areaOf[c]}` : c}</option>)}
-            </select>
-          </div>
-          <div>
-            <label className="form-label">Batch / challan no.</label>
-            <input className="form-input" value={form.batchNo} onChange={(e) => set('batchNo', e.target.value)} placeholder="1" />
-          </div>
+        <div className="form-row">
+          <label className="form-label">Client / property</label>
+          <select className="form-input" value={form.client} onChange={(e) => set('client', e.target.value)}>
+            {(entry?.client && !clients.includes(entry.client) ? [entry.client, ...clients] : clients).map((c) => <option key={c} value={c}>{areaOf[c] ? `${c} · ${areaOf[c]}` : c}</option>)}
+          </select>
         </div>
         <div className="form-row two-col">
           <div>
@@ -581,13 +583,24 @@ export default function B2BTab({ range, entries, clients, properties = [], addin
   const [deleting, setDeleting] = useState(null);
   const [zoomPhoto, setZoomPhoto] = useState(null);
 
-  const clientList = useMemo(() => Array.from(new Set([
-    ...(clients || []),
-    ...properties.map((p) => p.name),
-    'One 8',
-    'Zolo stays',
-    ...entries.map((e) => e.client),
-  ])).filter(Boolean).sort(), [clients, properties, entries]);
+  // Only these properties can be picked when adding an entry: every Hostel 99
+  // outlet, Meera, Zolo, One 8 and the two Dtr outlets. Others stay in the
+  // database and in old entries, they just aren't offered here.
+  const clientList = useMemo(() => {
+    const allowed = (n) => {
+      const c = String(n || '').trim().toLowerCase().replace(/\s+/g, ' ');
+      return isHostel99Client(c) || c.includes('meera') || c.includes('zolo') || c.replace(/ /g, '').startsWith('one8') || c.startsWith('dtr ');
+    };
+    return Array.from(new Set([
+      ...(clients || []),
+      ...properties.map((p) => p.name),
+      ...entries.map((e) => e.client),
+      'One 8',
+      'Zolo stays',
+      'Dtr Shivajinagar',
+      'Dtr Wakad',
+    ])).filter((n) => n && allowed(n)).sort();
+  }, [clients, properties, entries]);
 
   const h99CountsByDate = useMemo(() => {
     const counts = {};
@@ -600,7 +613,7 @@ export default function B2BTab({ range, entries, clients, properties = [], addin
     return counts;
   }, [entries]);
 
-  const counts = useMemo(() => Object.fromEntries(STATUS_FILTERS.map((f) => [f.id, entries.filter((e) => matchesFilter(e.status, f.id)).length])), [entries]);
+  const counts = useMemo(() => Object.fromEntries(B2B_STATUS_FILTERS.map((f) => [f.id, entries.filter((e) => matchesFilter(e.status, f.id)).length])), [entries]);
   const list = entries.filter((e) => matchesFilter(e.status, filter));
 
   const summary = useMemo(() => {
@@ -650,7 +663,7 @@ export default function B2BTab({ range, entries, clients, properties = [], addin
       <PropertiesForDay date={range.to} properties={properties} entries={entries} onPick={(p) => setPickedClient(p.name)} />
 
       <div className="chip-row scroll">
-        {STATUS_FILTERS.map((f) => (
+        {B2B_STATUS_FILTERS.map((f) => (
           <button key={f.id} className={`chip ${filter === f.id ? 'chip-active' : ''}`} onClick={() => setFilter(f.id)}>{f.label} ({counts[f.id]})</button>
         ))}
       </div>
@@ -677,7 +690,7 @@ export default function B2BTab({ range, entries, clients, properties = [], addin
       <StoreReference range={range} entries={entries} />
 
       {(adding || editing || pickedClient) && (
-        <EntrySheet entry={editing} defaultDate={range.to} defaultClient={pickedClient} clients={clientList} properties={properties}
+        <EntrySheet entry={editing} defaultDate={range.to} defaultFrom={range.from} defaultTo={range.to} defaultClient={pickedClient} clients={clientList} properties={properties}
           onClose={() => { setEditing(null); setPickedClient(null); onAddClose(); }} onDelete={setDeleting} />
       )}
       {cancelling && (
