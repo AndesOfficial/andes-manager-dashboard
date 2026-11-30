@@ -34,6 +34,9 @@ function BigTile({ tone, label, value, sub, subTone, onClick }) {
   );
 }
 
+// The red "N Active B2C Orders Delayed" banner is hidden for now. Set to true to show it again.
+const SHOW_DELAYED_BANNER = false;
+
 export default function OverviewTab({ b2c, b2bSum, rows = [], range, onGo }) {
   const t = receiptTotals(rows, range || { from: '', to: '' });
   const bagText = t.missingBags > 0 ? ` · ${t.missingBags} bag${t.missingBags === 1 ? '' : 's'} missing` : '';
@@ -73,7 +76,7 @@ export default function OverviewTab({ b2c, b2bSum, rows = [], range, onGo }) {
         <SectionHead icon={<Users size={18} />} title="B2C Overview" />
         <Totals kg={b2c.kg} clothes={b2c.clothes} revenue={b2c.totalRevenue} />
 
-        {b2c.delayed > 0 && (
+        {SHOW_DELAYED_BANNER && b2c.delayed > 0 && (
           <div className="delayed-banner" style={{ marginTop: 14, cursor: 'pointer' }} onClick={() => onGo('b2c')}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
               <AlertTriangle size={20} />
