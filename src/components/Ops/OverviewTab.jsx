@@ -37,12 +37,14 @@ function BigTile({ tone, label, value, sub, subTone, onClick }) {
 // The red "N Active B2C Orders Delayed" banner is hidden for now. Set to true to show it again.
 const SHOW_DELAYED_BANNER = false;
 
-export default function OverviewTab({ b2c, b2bSum, rows = [], range, onGo }) {
+export default function OverviewTab({ b2c, b2bSum, rows = [], range, onGo, subscriptions = { amount: 0, count: 0, loaded: true } }) {
   const t = receiptTotals(rows, range || { from: '', to: '' });
   const bagText = t.missingBags > 0 ? ` · ${t.missingBags} bag${t.missingBags === 1 ? '' : 's'} missing` : '';
   const overallKg = Math.round(((b2bSum.kg || 0) + (b2c.kg || 0)) * 100) / 100;
   const overallClothes = (b2bSum.clothes || 0) + (b2c.clothes || 0);
-  const overallRevenue = (b2bSum.totalRevenue || 0) + (b2c.totalRevenue || 0);
+  const subRevenue = subscriptions.amount || 0;
+  const b2cTotalRevenue = (b2c.totalRevenue || 0) + subRevenue; // orders + subscriptions bought
+  const overallRevenue = (b2bSum.totalRevenue || 0) + b2cTotalRevenue;
 
   return (
     <div className="ops-overview">
@@ -74,7 +76,13 @@ export default function OverviewTab({ b2c, b2bSum, rows = [], range, onGo }) {
 
       <section>
         <SectionHead icon={<Users size={18} />} title="B2C Overview" />
-        <Totals kg={b2c.kg} clothes={b2c.clothes} revenue={b2c.totalRevenue} />
+        <Totals kg={b2c.kg} clothes={b2c.clothes} revenue={b2cTotalRevenue} />
+        <div className="overview-widgets-grid ops-grid-3" style={{ marginTop: 12 }}>
+          <Tile tone="amber" icon={<IndianRupee size={16} />} label="B2C order revenue" value={rupees(b2c.totalRevenue)} sub="Orders in these dates" />
+          <Tile tone="purple" icon={<IndianRupee size={16} />} label="Subscriptions bought"
+            value={subscriptions.loaded ? rupees(subRevenue) : '…'}
+            sub={subscriptions.loaded ? `${subscriptions.count} plan${subscriptions.count === 1 ? '' : 's'} started in these dates` : 'Loading…'} />
+        </div>
 
         {SHOW_DELAYED_BANNER && b2c.delayed > 0 && (
           <div className="delayed-banner" style={{ marginTop: 14, cursor: 'pointer' }} onClick={() => onGo('b2c')}>

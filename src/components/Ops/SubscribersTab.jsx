@@ -1,0 +1,127 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import { Search, Loader2, Phone, MapPin, RefreshCw, Users, IndianRupee, ShoppingBag } from 'lucide-react';
+import { fetchSubscribers } from '../../firebase';
+import { EmptyState, Tile } from './shared';
+
+const fmtDate = (ms) => (ms
+  ? new Date(ms).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Asia/Kolkata' })
+  : '—');
+const rupees = (n) => `₹${(n || 0).toLocaleString('en-IN')}`;
+
+function planText(s) {
+  if (s.planKind === 'pieces' && s.planPieces) return `${s.planPieces} pieces`;
+  if (s.planKg) return `${s.planKg} kg`;
+  return s.planId || 'Plan';
+}
+
+function SubscriberCard({ s }) {
+  const place = [s.society, s.area].filter(Boolean).join(', ');
+  return (
+    <div className="card b2c-card ops-row">
+      <div className="b2c-card-header">
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+          <span className="b2c-cust-name">{s.name || 'Customer'}</span>
+          <span className={`badge ${s.active ? 'badge-green' : 'badge-gray'}`}>{s.active ? 'Active' : 'Expired'}</span>
+        </div>
+        <span className="badge badge-purple">{planText(s)} · {rupees(s.amount)}</span>
+      </div>
+
+      <div className="b2c-customer-row">
+        {s.phone ? (
+          <a href={`tel:${s.phone}`} className="b2c-cust-phone"><Phone size={12} /> {s.phone}</a>
+        ) : <span className="ops-muted">No phone</span>}
+      </div>
+
+      <div className="b2c-schedule-strip" style={{ flexDirection: 'column', alignItems: 'flex-start', gap: 4 }}>
+        <span className="b2c-schedule-item">
+          <MapPin size={12} style={{ color: '#2563eb' }} />
+          <span>Society: <strong>{s.society || '—'}</strong></span>
+          <span>· Room / flat: <strong>{s.room || '—'}</strong></span>
+        </span>
+        {s.address && <span className="ops-muted" style={{ fontSize: 12 }}>{s.address}</span>}
+        {!s.address && place && <span className="ops-muted" style={{ fontSize: 12 }}>{place}</span>}
+      </div>
+
+      <div className="b2c-metrics-grid">
+        <div className="b2c-metric-cell">
+          <span className="b2c-metric-val">{s.ordersCount ?? 0}</span>
+          <span className="b2c-metric-lbl">Orders placed</span>
+        </div>
+        <div className="b2c-metric-cell">
+          <span className="b2c-metric-val" style={{ fontSize: 14 }}>{fmtDate(s.startMs)}</span>
+          <span className="b2c-metric-lbl">Started</span>
+        </div>
+        <div className="b2c-metric-cell">
+          <span className="b2c-metric-val" style={{ fontSize: 14 }}>{fmtDate(s.expiryMs)}</span>
+          <span className="b2c-metric-lbl">Expires</span>
+        </div>
+      </div>
+      <div className="ops-muted" style={{ fontSize: 12 }}>
+        Last order: {fmtDate(s.lastOrderMs)}{s.usedKg ? ` · ${s.usedKg} kg used` : ''}{s.note ? ` · ${s.note}` : ''}
+      </div>
+    </div>
+  );
+}
+
+/** Subscription section: everyone who bought a plan, with contact, society, room and orders placed. */
+export default function SubscribersTab() {
+  const [subs, setSubs] = useState(null);
+  const [error, setError] = useState('');
+  const [search, setSearch] = useState('');
+  const [show, setShow] = useState('all'); // all | active | expired
+
+  const load = () => {
+    setSubs(null); setError('');
+    fetchSubscribers().then(setSubs).catch((err) => { console.error(err); setError(err.message || 'Could not load subscribers.'); setSubs([]); });
+  };
+  useEffect(load, []);
+
+  const list = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return (subs || []).filter((s) => {
+      if (show === 'active' && !s.active) return false;
+      if (show === 'expired' && s.active) return false;
+      if (!q) return true;
+      return [s.name, s.phone, s.society, s.room, s.area, s.address].some((v) => String(v || '').toLowerCase().includes(q));
+    });
+  }, [subs, search, show]);
+
+  if (subs === null) {
+    return <div className="loading-state"><Loader2 size={22} className="spin" /><span>Loading subscribers…</span></div>;
+  }
+
+  const active = subs.filter((s) => s.active).length;
+  const revenue = subs.reduce((t, s) => t + (s.amount || 0), 0);
+  const orders = subs.reduce((t, s) => t + (s.ordersCount || 0), 0);
+
+  return (
+    <div>
+      <div className="overview-widgets-grid ops-grid-3" style={{ marginBottom: 14 }}>
+        <Tile tone="blue" icon={<Users size={16} />} label="Subscribers" value={subs.length} sub={`${active} active`} />
+        <Tile tone="green" icon={<IndianRupee size={16} />} label="Subscription revenue" value={rupees(revenue)} sub="Plan amounts paid" />
+        <Tile tone="purple" icon={<ShoppingBag size={16} />} label="Orders on plans" value={orders} sub="Since each plan started" />
+      </div>
+
+      <div className="toolbar" style={{ display: 'flex', gap: 12, alignItems: 'center' }}>
+        <div className="search-wrap" style={{ flex: 1 }}>
+          <Search size={16} className="search-icon" />
+          <input className="search-input" placeholder="Search name, phone, society or room" value={search} onChange={(e) => setSearch(e.target.value)} />
+        </div>
+        <button type="button" className="btn-ghost" onClick={load} title="Reload"><RefreshCw size={14} /> Refresh</button>
+      </div>
+
+      <div className="chip-row">
+        {[['all', `All (${subs.length})`], ['active', `Active (${active})`], ['expired', `Expired (${subs.length - active})`]].map(([id, label]) => (
+          <button key={id} className={`chip ${show === id ? 'chip-active' : ''}`} onClick={() => setShow(id)}>{label}</button>
+        ))}
+      </div>
+
+      {error && <div className="form-error" style={{ marginBottom: 12 }}>{error}</div>}
+      {list.length === 0 ? (
+        <EmptyState title="No subscribers found" sub="Try another search or filter." />
+      ) : (
+        <div className="ops-cards">{list.map((s) => <SubscriberCard key={s.uid} s={s} />)}</div>
+      )}
+    </div>
+  );
+}

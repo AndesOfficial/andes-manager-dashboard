@@ -201,6 +201,7 @@ function StatusSheet({ row, onClose }) {
 
   const save = async () => {
     if (!status) { setError('Pick the new status.'); return; }
+    if (/cancel/.test(current) && !window.confirm('This order is cancelled. Changing the status will not undo any refund. Continue?')) return;
     if (status === 'delivered' && !window.confirm('Mark this order as delivered? It will be finished and the rider is told it was completed.')) return;
     setSaving(true); setError('');
     try {
@@ -737,6 +738,13 @@ function UpgradeList({ row, onUpgrade }) {
 }
 
 /** Which tab a B2C order sits in: only a pending order is "placed"; delivered ones have their own tab. */
+/** An order that belongs to a subscription customer's plan (not a regular paid order). */
+export const isSubscriptionRow = (r) => {
+  const o = r.order || {};
+  return o.subscriptionOrder === true || o.usesSubscription === true ||
+    o.source === 'subscription_form' || String(o.type || '').toLowerCase() === 'subscription';
+};
+
 export const stageOf = (r) => {
   const s = String(r.orderStatus || '').toLowerCase().trim().replace(/_/g, ' ');
   if (/cancel/.test(s) || r.status === 'cancelled') return 'cancelled';
@@ -870,11 +878,9 @@ function OrderRow({ row, highlight, isJustEdited, onEdit, onCancel, onEditPaymen
               <Pencil size={12} /> Edit dates
             </button>
           )}
-          {!isClosedOrder(row.orderStatus) && (
-            <button type="button" className="chip" onClick={() => onChangeStatus(row)} title="Set the order's status by hand">
-              Change status
-            </button>
-          )}
+          <button type="button" className="chip" onClick={() => onChangeStatus(row)} title="Set the order's status by hand">
+            Edit status
+          </button>
           {!isClosedOrder(row.orderStatus) && (
             <button type="button" className="chip" onClick={() => onDelay(row)} title="Mark this order as delayed and enter the new delivery date">
               <AlertTriangle size={12} /> Delayed
@@ -1096,7 +1102,7 @@ export default function B2CTab({ rows, focusId, range, initialFilter = 'all', st
   // The tab (Order placed / Picked up / Delivered) is chosen in the sidebar and passed in.
   // Cancelled orders live under the Cancelled chip, whichever tab is open.
   const setStage = (s) => onStageChange && onStageChange(s);
-  const inStage = (r) => (filter === 'cancelled' ? true : stageOf(r) === stage);
+  const inStage = (r) => (filter === 'cancelled' || stage === 'all' ? true : stageOf(r) === stage);
   const [cancelling, setCancelling] = useState(null);
   const [lastEditedId, setLastEditedId] = useState(null);
   const [pricesCatalog, setPricesCatalog] = useState({});
@@ -1115,7 +1121,7 @@ export default function B2CTab({ rows, focusId, range, initialFilter = 'all', st
     setFilter('all');
     setLeadFilter('all');
     const target = rows.find((r) => r.id === focusId);
-    if (target) setStage(stageOf(target) === 'cancelled' ? 'placed' : stageOf(target));
+    if (target && stage !== 'all') setStage(stageOf(target) === 'cancelled' ? 'placed' : stageOf(target));
     requestAnimationFrame(() => document.getElementById(`b2c-${focusId}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' }));
   }, [focusId]);
 

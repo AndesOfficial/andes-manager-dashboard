@@ -372,6 +372,12 @@ export async function setOrderChannel(orderId, channel, previous = '') {
   await batch.commit();
 }
 
+/** Everyone who bought a subscription (managerSubscribers). light = revenue only, without orders or addresses. */
+export async function fetchSubscribers({ light = false } = {}) {
+  const res = await httpsCallable(functions, 'managerSubscribers')({ light });
+  return res.data?.subscribers || [];
+}
+
 /** Statuses a manager can set by hand (cancelling stays on the Cancel button). */
 export const MANUAL_STATUSES = [
   'pending', 'pickup partner on the way', 'order picked up', 'reached laundry facility', 'processing',
