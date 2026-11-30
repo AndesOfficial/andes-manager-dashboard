@@ -351,10 +351,31 @@ export async function rescheduleB2cOrder(orderId, { leg, date, time = '', reason
   }, { merge: true });
 }
 
+/**
+ * Changes the channel an order came through (user_app | website | whatsapp | walk_in | other).
+ * Writes cartdetails.leadSource, which the channel badge and filters read first; the previous
+ * value is kept (leadSourceBefore) and the change is logged in the order's history.
+ */
+export async function setOrderChannel(orderId, channel, previous = '') {
+  const batch = writeBatch(db);
+  batch.update(doc(db, 'cartdetails', orderId), {
+    leadSource: channel,
+    leadSourceBefore: previous || deleteField(),
+    leadSourceChangedBy: actor(),
+    leadSourceChangedAt: serverTimestamp(),
+  });
+  batch.set(doc(verCol, orderId), {
+    history: arrayUnion(historyEntry('channel_change', `Channel changed${previous ? ` from ${previous}` : ''} to ${channel}`)),
+    updatedAt: serverTimestamp(),
+    updatedBy: actor(),
+  }, { merge: true });
+  await batch.commit();
+}
+
 /** Statuses a manager can set by hand (cancelling stays on the Cancel button). */
 export const MANUAL_STATUSES = [
   'pending', 'pickup partner on the way', 'order picked up', 'reached laundry facility', 'processing',
-  'ready for delivery', 'delivery partner on the way', 'out for delivery', 'delivered',
+  'ready for delivery', 'delivered',
 ];
 
 /** Sets the order's status by hand (managerUpdateOrderStatus). Marking it delivered also finishes it. */

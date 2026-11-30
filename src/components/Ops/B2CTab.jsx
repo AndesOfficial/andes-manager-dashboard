@@ -3,7 +3,7 @@ import {
   Search, Loader2, CreditCard, AlertTriangle, Pencil, CheckCircle2, X,
   Copy, Check, Phone, Calendar, Clock, Sparkles, Bike, Plus, ArrowUpCircle, Trash2, Zap
 } from 'lucide-react';
-import { saveB2cVerification, saveStoreReceipt, updateB2cPayment, fetchPricesCatalog, upgradeB2cOrder, canUpgradeOrder, setB2cPriority, rescheduleB2cOrder, rescheduleLegFor, setB2cDelay, assignRiderToOrder, editOrderDetails, fetchActiveRiders, changeOrderStatus, MANUAL_STATUSES } from '../../firebase';
+import { saveB2cVerification, saveStoreReceipt, updateB2cPayment, fetchPricesCatalog, upgradeB2cOrder, canUpgradeOrder, setB2cPriority, rescheduleB2cOrder, rescheduleLegFor, setB2cDelay, assignRiderToOrder, editOrderDetails, fetchActiveRiders, changeOrderStatus, MANUAL_STATUSES, setOrderChannel } from '../../firebase';
 import { SERVICE_GROUPS, diffLines, num, round1, LEAD_SOURCE_TYPES, calculateB2cPrice } from '../../lib/orders';
 import {
   fmtKg, fmtDay, EmptyState, Sheet, StatusBadge, RowActions, ReasonSheet, HistoryList,
@@ -51,7 +51,7 @@ function EditPaymentSheet({ row, onClose }) {
   // Only two methods can be chosen. An old order that was paid another way
   // (wallet, card...) keeps its own method in the list so saving doesn't relabel it.
   const METHODS = [
-    { id: 'cod', label: 'Pay on Delivery' },
+    { id: 'cod', label: 'Cash on Delivery' },
     { id: 'online', label: 'Pay Online' },
   ];
   const currentMethod = row.payment?.method;
@@ -933,17 +933,30 @@ function OrderRow({ row, highlight, isJustEdited, onEdit, onCancel, onEditPaymen
             </a>
           )}
           {row.leadSource && (
-            <span className={`badge ${
-              row.leadSource === 'whatsapp' ? 'badge-green' :
-              row.leadSource === 'website' ? 'badge-blue' :
-              row.leadSource === 'user_app' ? 'badge-purple' :
-              row.leadSource === 'walk_in' ? 'badge-amber' : 'badge-gray'
-            }`}>
-              {row.leadSource === 'user_app' ? 'User App' :
-               row.leadSource === 'walk_in' ? 'Walk In' :
-               row.leadSource === 'whatsapp' ? 'WhatsApp' :
-               row.leadSource === 'website' ? 'Website' : 'Other'}
-            </span>
+            <select
+              className={`badge channel-select ${
+                row.leadSource === 'whatsapp' ? 'badge-green' :
+                row.leadSource === 'website' ? 'badge-blue' :
+                row.leadSource === 'user_app' ? 'badge-purple' :
+                row.leadSource === 'walk_in' ? 'badge-amber' : 'badge-gray'
+              }`}
+              value={row.leadSource}
+              disabled={busy}
+              title="Change the channel this order came through"
+              onChange={async (e) => {
+                const next = e.target.value;
+                if (next === row.leadSource) return;
+                const label = LEAD_SOURCE_TYPES.find((l) => l.id === next)?.label || next;
+                if (!window.confirm(`Change this order's channel to ${label}?`)) return;
+                setBusy(true);
+                try { await setOrderChannel(row.id, next, row.leadSource); } catch (err) { alert(err.message); }
+                setBusy(false);
+              }}
+            >
+              {LEAD_SOURCE_TYPES.filter((l) => l.id !== 'all').map((l) => (
+                <option key={l.id} value={l.id}>{l.label}</option>
+              ))}
+            </select>
           )}
         </div>
       </div>

@@ -1485,3 +1485,13 @@ textarea.form-input { resize: vertical; min-height: 80px; }
 .ops-receipt { margin: 6px 0; padding: 8px 10px; border: 1px dashed #cbd5e1; border-radius: 10px; }
 .ops-receipt-line { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 13px; }
 .ops-receipt-form { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
+
+/* Channel badge that doubles as a dropdown on B2C order cards */
+select.channel-select {
+  appearance: none;
+  -webkit-appearance: none;
+  border: none;
+  cursor: pointer;
+  padding-right: 10px;
+  font-family: inherit;
+}
