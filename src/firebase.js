@@ -187,7 +187,7 @@ export function subscribeVerifications(from, to, callback, onError) {
  * measurements and recalculated price so customer/rider apps reflect it and
  * server triggers recalculate the official breakdown.
  */
-export async function saveB2cVerification(row, action, { lines, reason = '', changes = [], calculatedTotal = null } = {}) {
+export async function saveB2cVerification(row, action, { lines, reason = '', changes = [], calculatedTotal = null, addServices = [] } = {}) {
   const ref = doc(verCol, row.id);
   const cartRef = doc(db, 'cartdetails', row.id);
 
@@ -237,8 +237,30 @@ export async function saveB2cVerification(row, action, { lines, reason = '', cha
         const existingPerKg = cartData.perKgDetails || {};
         const updatedPerKg = { ...existingPerKg };
 
+        // Services the manager added from the price list go into extraServices, the same list the
+        // rider app writes, so the bill (rates from `prices`) and the customer's order include them.
+        const extraServices = Array.isArray(cartData.extraServices) ? [...cartData.extraServices] : [];
+        const knownNames = new Set([
+          ...extraServices.map((e) => String(e?.name || '').trim().toLowerCase()),
+          ...Object.keys(typeof cartData.services === 'object' && cartData.services ? cartData.services : {}).map((k) => k.trim().toLowerCase()),
+        ]);
+        const newNames = new Set();
+        addServices.forEach((s) => {
+          const nm = String(s.name || '').trim();
+          if (!nm || knownNames.has(nm.toLowerCase())) return;
+          newNames.add(nm);
+          extraServices.push({
+            name: nm,
+            quantity: Number(s.qty) || 1,
+            ...(s.isKg ? { weightKg: Number(s.kg) || 0 } : {}),
+            addedAt: Timestamp.now(),
+            addedBy: actor(),
+            addedVia: 'manager_site',
+          });
+        });
+
         activeLines.forEach((l) => {
-          if (l.name) {
+          if (l.name && !(newNames.has(l.name) && !addServices.find((s) => s.name === l.name)?.isKg)) {
             updatedPerKg[l.name] = {
               ...(updatedPerKg[l.name] || {}),
               weight: Number(l.kg) || 0,
@@ -256,6 +278,7 @@ export async function saveB2cVerification(row, action, { lines, reason = '', cha
           clothes: totalClothes,
           totalPieces: totalClothes,
           perKgDetails: updatedPerKg,
+          ...(newNames.size ? { extraServices } : {}),
           weightUpdatedAt: serverTimestamp(),
           weightUpdatedBy: actor(),
           updatedAt: serverTimestamp(),

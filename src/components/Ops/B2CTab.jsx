@@ -4,7 +4,7 @@ import {
   Copy, Check, Phone, Calendar, Clock, Sparkles, Bike, Plus, ArrowUpCircle, Trash2, Zap
 } from 'lucide-react';
 import { saveB2cVerification, saveStoreReceipt, updateB2cPayment, fetchPricesCatalog, upgradeB2cOrder, canUpgradeOrder, setB2cPriority, rescheduleB2cOrder, rescheduleLegFor, setB2cDelay, assignRiderToOrder, editOrderDetails, fetchActiveRiders, changeOrderStatus, MANUAL_STATUSES, setOrderChannel } from '../../firebase';
-import { SERVICE_GROUPS, diffLines, num, round1, LEAD_SOURCE_TYPES, calculateB2cPrice } from '../../lib/orders';
+import { SERVICE_GROUPS, diffLines, num, round1, LEAD_SOURCE_TYPES, calculateB2cPrice, groupOf } from '../../lib/orders';
 import {
   fmtKg, fmtDay, EmptyState, Sheet, StatusBadge, RowActions, ReasonSheet, HistoryList,
   STATUS_FILTERS, matchesFilter,
@@ -433,6 +433,91 @@ function RescheduleSheet({ row, onClose }) {
   );
 }
 
+// Price-list categories a manager can add services from, in the order shown.
+const CATEGORY_LABELS = {
+  general: 'General',
+  'dry cleaning': 'Dry Cleaning',
+  household: 'Household',
+  shoes: 'Footwear',
+  bags: 'Bags',
+  premium: 'Premium dry cleaning',
+  premiumgeneral: 'Premium general',
+  premiumothers: 'Premium others',
+};
+const CATEGORY_ORDER = Object.keys(CATEGORY_LABELS);
+const catKey = (c) => String(c || '').trim().toLowerCase();
+const isKgService = (p) => (p?.pricePerKg > 0 && !(p?.price > 0)) || String(p?.unit || '').toLowerCase().includes('kg');
+
+/** Pick a category, then a service from the price list, and add it to the order. */
+function AddServicePicker({ pricesCatalog, existing, onAdd }) {
+  const services = useMemo(() => Object.values(pricesCatalog).filter((p) => p.name && CATEGORY_LABELS[catKey(p.category)]), [pricesCatalog]);
+  const categories = useMemo(() => {
+    const present = new Set(services.map((p) => catKey(p.category)));
+    return CATEGORY_ORDER.filter((c) => present.has(c));
+  }, [services]);
+  const [open, setOpen] = useState(false);
+  const [category, setCategory] = useState('');
+  const [name, setName] = useState('');
+  const options = useMemo(
+    () => services.filter((p) => catKey(p.category) === category).sort((a, b) => a.name.localeCompare(b.name)),
+    [services, category]
+  );
+
+  if (!open) {
+    return (
+      <button type="button" className="chip" style={{ marginBottom: 14 }} onClick={() => { setOpen(true); setCategory(categories[0] || ''); }}>
+        + Add service
+      </button>
+    );
+  }
+  const picked = options.find((p) => p.name === name);
+  const duplicate = picked && existing.some((l) => l.name.toLowerCase() === picked.name.toLowerCase());
+  return (
+    <div className="form-row two-col" style={{ marginBottom: 14, alignItems: 'end' }}>
+      <div>
+        <label className="form-label">Category</label>
+        <select className="form-input" value={category} onChange={(e) => { setCategory(e.target.value); setName(''); }}>
+          {categories.map((c) => <option key={c} value={c}>{CATEGORY_LABELS[c]}</option>)}
+        </select>
+      </div>
+      <div>
+        <label className="form-label">Service</label>
+        <select className="form-input" value={name} onChange={(e) => setName(e.target.value)}>
+          <option value="">Select a service</option>
+          {options.map((p) => (
+            <option key={p.name} value={p.name}>
+              {p.name} · ₹{isKgService(p) ? `${p.pricePerKg}/kg` : p.price}
+            </option>
+          ))}
+        </select>
+      </div>
+      <div style={{ gridColumn: '1 / -1', display: 'flex', gap: 8, alignItems: 'center' }}>
+        <button
+          type="button"
+          className="btn-action-primary"
+          disabled={!picked || duplicate}
+          onClick={() => {
+            onAdd({
+              name: picked.name,
+              group: groupOf(picked.name, Object.fromEntries(Object.values(pricesCatalog).map((p) => [String(p.name).toLowerCase(), p.category]))),
+              kg: '',
+              qty: 1,
+              isNew: true,
+              isKg: isKgService(picked),
+            });
+            setName('');
+            setOpen(false);
+          }}
+        >
+          Add to order
+        </button>
+        <button type="button" className="btn-ghost" onClick={() => setOpen(false)}>Cancel</button>
+        {duplicate && <span className="ops-muted">Already on this order. Change its count above.</span>}
+      </div>
+    </div>
+  );
+}
+
 function EditSheet({ row, onClose, pricesCatalog = {}, onSaved }) {
   const [lines, setLines] = useState(() => {
     if (Array.isArray(row.lines) && row.lines.length > 0) {
@@ -460,12 +545,15 @@ function EditSheet({ row, onClose, pricesCatalog = {}, onSaved }) {
 
   const submit = async (e) => {
     e.preventDefault();
-    const clean = lines.map((l) => ({ ...l, kg: Math.round((Number(l.kg) || 0) * 100) / 100, qty: num(l.qty) }));
+    const withNums = lines.map((l) => ({ ...l, kg: Math.round((Number(l.kg) || 0) * 100) / 100, qty: num(l.qty) }));
+    const addServices = withNums.filter((l) => l.isNew).map((l) => ({ name: l.name, qty: l.qty, kg: l.kg, isKg: !!l.isKg }));
+    const clean = withNums.map(({ isNew, isKg, ...rest }) => rest);
     const changes = diffLines(row.lines || [], clean);
     setSaving(true);
     try {
       await saveB2cVerification(row, 'edit', {
         lines: clean,
+        addServices,
         reason: reason.trim() || 'Re-weighed and verified at store counter',
         changes,
         calculatedTotal: finalPrice,
@@ -498,29 +586,36 @@ function EditSheet({ row, onClose, pricesCatalog = {}, onSaved }) {
           </div>
         </div>
 
-        {lines.map((l, i) => (
-          <div className="form-row two-col" key={i}>
-            <div>
-              <label className="form-label">{l.name} <span className="ops-muted">({groupLabel[l.group] || l.group})</span></label>
-              <input className="form-input" type="number" step="any" min="0" inputMode="decimal"
-                value={l.kg} onChange={(e) => set(i, 'kg', e.target.value)} placeholder="Weight in KG" />
+        {lines.map((l, i) => {
+          const pieceOnly = l.isNew && !l.isKg; // a new piece service has no weight
+          return (
+            <div className="form-row two-col" key={i}>
+              {!pieceOnly && (
+                <div>
+                  <label className="form-label">{l.name} <span className="ops-muted">({groupLabel[l.group] || l.group})</span></label>
+                  <input className="form-input" type="number" step="any" min="0" inputMode="decimal"
+                    value={l.kg} onChange={(e) => set(i, 'kg', e.target.value)} placeholder="Weight in KG" />
+                </div>
+              )}
+              <div>
+                <label className="form-label">
+                  {pieceOnly ? <>{l.name} <span className="ops-muted">({groupLabel[l.group] || l.group}) · count</span></> : 'Clothes Count (pcs)'}
+                </label>
+                <div style={{ display: 'flex', gap: 6 }}>
+                  <input className="form-input" type="number" min="0" inputMode="numeric"
+                    value={l.qty} onChange={(e) => set(i, 'qty', e.target.value)} placeholder="Clothes qty" />
+                  {l.isNew && (
+                    <button type="button" className="icon-btn" title="Remove this service" onClick={() => setLines((ls) => ls.filter((_, j) => j !== i))}>
+                      <X size={14} />
+                    </button>
+                  )}
+                </div>
+              </div>
             </div>
-            <div>
-              <label className="form-label">Clothes Count (pcs)</label>
-              <input className="form-input" type="number" min="0" inputMode="numeric"
-                value={l.qty} onChange={(e) => set(i, 'qty', e.target.value)} placeholder="Clothes qty" />
-            </div>
-          </div>
-        ))}
+          );
+        })}
 
-        <button
-          type="button"
-          className="chip"
-          style={{ marginBottom: 14 }}
-          onClick={() => setLines([...lines, { name: 'Extra items', group: 'wash_fold', kg: '', qty: 1 }])}
-        >
-          + Add another service line
-        </button>
+        <AddServicePicker pricesCatalog={pricesCatalog} existing={lines} onAdd={(line) => setLines((ls) => [...ls, line])} />
 
         {/* Live calculated price box */}
         <div className="b2c-price-calc-box">
