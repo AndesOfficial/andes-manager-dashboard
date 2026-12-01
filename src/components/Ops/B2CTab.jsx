@@ -439,10 +439,6 @@ const CATEGORY_LABELS = {
   'dry cleaning': 'Dry Cleaning',
   household: 'Household',
   shoes: 'Footwear',
-  bags: 'Bags',
-  premium: 'Premium dry cleaning',
-  premiumgeneral: 'Premium general',
-  premiumothers: 'Premium others',
 };
 const CATEGORY_ORDER = Object.keys(CATEGORY_LABELS);
 const catKey = (c) => String(c || '').trim().toLowerCase();
@@ -450,7 +446,7 @@ const isKgService = (p) => (p?.pricePerKg > 0 && !(p?.price > 0)) || String(p?.u
 
 /** Pick a category, then a service from the price list, and add it to the order. */
 function AddServicePicker({ pricesCatalog, existing, onAdd }) {
-  const services = useMemo(() => Object.values(pricesCatalog).filter((p) => p.name && CATEGORY_LABELS[catKey(p.category)]), [pricesCatalog]);
+  const services = useMemo(() => Object.values(pricesCatalog).filter((p) => p.name && p.active !== false && CATEGORY_LABELS[catKey(p.category)]), [pricesCatalog]);
   const categories = useMemo(() => {
     const present = new Set(services.map((p) => catKey(p.category)));
     return CATEGORY_ORDER.filter((c) => present.has(c));

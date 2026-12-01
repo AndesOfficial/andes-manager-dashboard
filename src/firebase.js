@@ -131,12 +131,19 @@ export async function fetchPricesCatalog() {
     const data = d.data();
     const name = String(data.serviceName || '').trim().toLowerCase();
     if (name) {
+      // Same field names the server reads when it prices an order: the price list stores the
+      // regular rate as rateByPiece / rateByPair (per piece) and rateByKg (per kg).
+      const status = String(data.status || '').toLowerCase();
+      const active = data.isActive !== false && status !== 'hidden' && status !== 'archived';
+      // An active entry is never replaced by an old hidden/archived one with the same name.
+      if (map[name]?.active && !active) return;
       map[name] = {
         name: data.serviceName,
         category: data.category || '',
-        price: Number(data.price ?? data.rate ?? data.pricePerPiece ?? 0),
-        pricePerKg: Number(data.pricePerKg ?? data.perKg ?? data.rate ?? data.price ?? 0),
+        price: Number(data.rateByPiece ?? data.rateByPair ?? data.pricePerPiece ?? data.price ?? data.rate ?? 0),
+        pricePerKg: Number(data.rateByKg ?? data.originalRateByKg ?? data.pricePerKg ?? data.perKg ?? data.rate ?? data.price ?? 0),
         unit: data.unit || data.unitName || '',
+        active,
       };
     }
   });
