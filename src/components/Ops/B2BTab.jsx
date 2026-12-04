@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Plus, Trash2, Loader2, Info, Camera, Image as ImageIcon, X, CreditCard, Pencil, RotateCcw } from 'lucide-react';
-import { addB2bEntry, updateB2bEntry, deleteB2bEntry, fetchStoreB2bReference, uploadB2bPhoto } from '../../firebase';
+import { addB2bEntry, updateB2bEntry, deleteB2bEntry, fetchStoreB2bReference, uploadB2bPhoto, subscribeB2bEntries } from '../../firebase';
 import { num, round1, calculateB2bBatchRevenue, hasManualB2bAmount, calculateBatchWeight, isHostel99Client } from '../../lib/orders';
 import {
   fmtKg, fmtDay, todayStr, rangeLabel, EmptyState, Sheet, StatusBadge, RowActions, ReasonSheet, ConfirmDeleteSheet, HistoryList,
@@ -55,6 +55,37 @@ export const STANDARD_B2B_CATALOGUE = [
   'Curtain',
   'Door mat',
 ];
+
+export function isAalayClient(name) {
+  const c = String(name || '').trim().toLowerCase().replace(/\s+/g, ' ');
+  return c.includes('meera') && c.includes('karve');
+}
+
+/** Client-side display alias only (never alters Firestore client names). */
+export function displayB2bClientName(name) {
+  const raw = String(name || '').trim();
+  if (!raw) return raw;
+  if (isAalayClient(raw) && !/\(aalay\)/i.test(raw)) {
+    return `${raw} (Aalay)`;
+  }
+  return raw;
+}
+
+/**
+ * When a monthly filter (This month / Last month) is active, Aalay (Meera Hostel Karve Nagar)
+ * follows a 25th-of-previous-month to 24th-of-selected-month billing cycle.
+ */
+function getAalayCycleRange(range) {
+  if (!range?.from || !range?.to) return null;
+  if (!range.from.endsWith('-01') || range.from === range.to) return null;
+  if (range.from.slice(0, 7) !== range.to.slice(0, 7)) return null;
+  const [y, m] = range.from.split('-').map(Number);
+  if (!y || !m) return null;
+  const start = new Date(y, m - 2, 25);
+  const end = new Date(y, m - 1, 24);
+  const fmt = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  return { from: fmt(start), to: fmt(end) };
+}
 
 export function getClientCatalogue(clientName) {
   if (!clientName) return STANDARD_B2B_CATALOGUE;
@@ -232,7 +263,7 @@ function EntrySheet({ entry, defaultDate, defaultFrom, defaultTo, defaultClient,
   };
 
   return (
-    <Sheet title={isEdit ? `Edit ${entry.client}` : 'New B2B entry'} onClose={onClose}>
+    <Sheet title={isEdit ? `Edit ${displayB2bClientName(entry.client)}` : 'New B2B entry'} onClose={onClose}>
       <form onSubmit={submit}>
         {!isEdit && (
           <div className="form-row">
@@ -266,7 +297,7 @@ function EntrySheet({ entry, defaultDate, defaultFrom, defaultTo, defaultClient,
         <div className="form-row">
           <label className="form-label">Client / property</label>
           <select className="form-input" value={form.client} onChange={(e) => set('client', e.target.value)}>
-            {(entry?.client && !clients.includes(entry.client) ? [entry.client, ...clients] : clients).map((c) => <option key={c} value={c}>{areaOf[c] ? `${c} · ${areaOf[c]}` : c}</option>)}
+            {(entry?.client && !clients.includes(entry.client) ? [entry.client, ...clients] : clients).map((c) => <option key={c} value={c}>{areaOf[c] ? `${displayB2bClientName(c)} · ${areaOf[c]}` : displayB2bClientName(c)}</option>)}
           </select>
         </div>
         <div className="form-row two-col">
@@ -338,7 +369,7 @@ function EntrySheet({ entry, defaultDate, defaultFrom, defaultTo, defaultClient,
         <div className="form-row">
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6 }}>
             <label className="form-label" style={{ marginBottom: 0 }}>
-              Item breakdown <span className="ops-muted">({form.client ? `${form.client} catalogue` : 'catalogue or manual'})</span>
+              Item breakdown <span className="ops-muted">({form.client ? `${displayB2bClientName(form.client)} catalogue` : 'catalogue or manual'})</span>
             </label>
             <button type="button" className="chip" onClick={prefillCatalogue} style={{ fontSize: 11 }}>
               Pre-fill catalogue
@@ -521,7 +552,7 @@ function B2bPaymentSheet({ entry, countOnDate = 1, onClose }) {
   };
 
   return (
-    <Sheet title={`Edit Amount — ${entry.client}`} onClose={onClose}>
+    <Sheet title={`Edit Amount — ${displayB2bClientName(entry.client)}`} onClose={onClose}>
       <form onSubmit={submit}>
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 14, flexWrap: 'wrap' }}>
           <div className="ops-muted">
@@ -604,7 +635,7 @@ function EntryRow({ entry, countOnDate = 1, onEdit, onEditPayment, onCancel, onD
       <div className="card-top">
         <div>
           <div className="card-name" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-            <span>{entry.client}</span>
+            <span>{displayB2bClientName(entry.client)}</span>
             {isH99 && (
               <span className="badge badge-purple" style={{ fontSize: 10, padding: '1px 6px' }}>Hostel 99</span>
             )}
@@ -644,7 +675,7 @@ function EntryRow({ entry, countOnDate = 1, onEdit, onEditPayment, onCancel, onD
           <button
             type="button"
             className="b2b-photo-pill"
-            onClick={() => onZoomPhoto(entry.photoUrl, `${entry.client} (Batch ${entry.batchNo})`)}
+            onClick={() => onZoomPhoto(entry.photoUrl, `${displayB2bClientName(entry.client)} (Batch ${entry.batchNo})`)}
             title="Click to view challan photo"
           >
             <Camera size={12} /> Challan Photo
@@ -702,7 +733,7 @@ function StoreReference({ range, entries }) {
             const mine = entered(r.client);
             return (
               <tr key={r.client}>
-                <td>{r.client} <span className="ops-muted">· {r.orders} order{r.orders === 1 ? '' : 's'}</span></td>
+                <td>{displayB2bClientName(r.client)} <span className="ops-muted">· {r.orders} order{r.orders === 1 ? '' : 's'}</span></td>
                 <td className="ops-num">{r.clothes}</td>
                 <td className={`ops-num ${mine !== r.clothes ? 'ops-mismatch' : ''}`}>{mine}</td>
               </tr>
@@ -731,7 +762,7 @@ function PropertiesForDay({ date, properties, entries, onPick }) {
             {list.map((p) => (
               <button key={p.id} type="button" className={`chip ${done.has(p.name) ? 'chip-active' : ''}`}
                 title={p.location || ''} onClick={() => onPick(p)}>
-                {done.has(p.name) ? '✓ ' : <Plus size={11} />} {p.name}
+                {done.has(p.name) ? '✓ ' : <Plus size={11} />} {displayB2bClientName(p.name)}
               </button>
             ))}
           </div>
@@ -768,10 +799,10 @@ function BusinessTallySidebar({ range, items, grandTotal }) {
           {items.map((b) => (
             <div key={b.client} className="b2b-tally-item">
               <div className="b2b-tally-top">
-                <span className="b2b-tally-name">{b.client}</span>
+                <span className="b2b-tally-name">{displayB2bClientName(b.client)}</span>
                 <span className="b2b-tally-amt">₹{b.revenue.toLocaleString('en-IN')}</span>
               </div>
-              <div className="b2b-tally-range">{periodText}</div>
+              <div className="b2b-tally-range">{b.rangeText || periodText}</div>
               <div className="b2b-tally-meta">
                 <span>{b.batches} {b.batches === 1 ? 'batch' : 'batches'}</span>
                 <span>·</span>
@@ -801,6 +832,22 @@ export default function B2BTab({ range, entries, clients, properties = [], addin
   const [cancelling, setCancelling] = useState(null);
   const [deleting, setDeleting] = useState(null);
   const [zoomPhoto, setZoomPhoto] = useState(null);
+  const [aalayCycleEntries, setAalayCycleEntries] = useState([]);
+
+  const aalayCycleRange = useMemo(() => getAalayCycleRange(range), [range]);
+
+  useEffect(() => {
+    if (!aalayCycleRange) {
+      setAalayCycleEntries([]);
+      return undefined;
+    }
+    return subscribeB2bEntries(
+      aalayCycleRange.from,
+      aalayCycleRange.to,
+      (rows) => setAalayCycleEntries(rows.filter((e) => isAalayClient(e.client))),
+      () => setAalayCycleEntries([]),
+    );
+  }, [aalayCycleRange?.from, aalayCycleRange?.to]);
 
   // Only these properties can be picked when adding an entry: every Hostel 99
   // outlet, Meera, Zolo, One 8 and the two Dtr outlets. Others stay in the
@@ -842,7 +889,10 @@ export default function B2BTab({ range, entries, clients, properties = [], addin
     let totalClothes = 0;
     let totalBatches = 0;
 
-    list.forEach((e) => {
+    const defaultRangeText = rangeLabel(range);
+    const aalayRangeText = aalayCycleRange ? rangeLabel(aalayCycleRange) : defaultRangeText;
+
+    const addEntry = (e, rangeText) => {
       const name = String(e.client || 'Unknown').trim();
       const countOnDate = isHostel99Client(name) ? (h99CountsByDate[e.date] || 1) : 1;
       const rev = calculateB2bBatchRevenue(e, countOnDate);
@@ -851,7 +901,7 @@ export default function B2BTab({ range, entries, clients, properties = [], addin
       const rowStudents = num(e.students);
 
       if (!byClient[name]) {
-        byClient[name] = { client: name, batches: 0, kg: 0, clothes: 0, students: 0, revenue: 0 };
+        byClient[name] = { client: name, rangeText, batches: 0, kg: 0, clothes: 0, students: 0, revenue: 0 };
       }
       byClient[name].batches += 1;
       byClient[name].kg += rowKg;
@@ -863,7 +913,18 @@ export default function B2BTab({ range, entries, clients, properties = [], addin
       totalKg += rowKg;
       totalClothes += rowClothes;
       totalRevenue += rev;
+    };
+
+    list.forEach((e) => {
+      if (aalayCycleRange && isAalayClient(e.client)) return;
+      addEntry(e, defaultRangeText);
     });
+
+    if (aalayCycleRange) {
+      aalayCycleEntries
+        .filter((e) => matchesFilter(e.status, filter))
+        .forEach((e) => addEntry(e, aalayRangeText));
+    }
 
     const items = Object.values(byClient)
       .map((b) => ({
@@ -882,7 +943,7 @@ export default function B2BTab({ range, entries, clients, properties = [], addin
         revenue: Math.round(totalRevenue * 100) / 100,
       },
     };
-  }, [list, h99CountsByDate]);
+  }, [list, h99CountsByDate, range, aalayCycleRange, aalayCycleEntries, filter]);
 
   return (
     <div className="b2b-layout">
@@ -932,14 +993,14 @@ export default function B2BTab({ range, entries, clients, properties = [], addin
         />
       )}
       {cancelling && (
-        <ReasonSheet title={`Cancel ${cancelling.client} batch ${cancelling.batchNo}`} confirmLabel="Cancel entry"
+        <ReasonSheet title={`Cancel ${displayB2bClientName(cancelling.client)} batch ${cancelling.batchNo}`} confirmLabel="Cancel entry"
           onClose={() => setCancelling(null)}
           onConfirm={(reason) => updateB2bEntry(cancelling.id, 'cancel', { reason })} />
       )}
       {deleting && (
         <ConfirmDeleteSheet
-          title={`Delete ${deleting.client} Batch #${deleting.batchNo}`}
-          message={`Are you sure you want to permanently delete this ${deleting.client} batch from ${fmtDay(deleting.date)}? This action cannot be undone.`}
+          title={`Delete ${displayB2bClientName(deleting.client)} Batch #${deleting.batchNo}`}
+          message={`Are you sure you want to permanently delete this ${displayB2bClientName(deleting.client)} batch from ${fmtDay(deleting.date)}? This action cannot be undone.`}
           confirmLabel="Delete permanently"
           onClose={() => setDeleting(null)}
           onConfirm={async () => {
