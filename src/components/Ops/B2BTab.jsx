@@ -65,8 +65,8 @@ export function isAalayClient(name) {
 export function displayB2bClientName(name) {
   const raw = String(name || '').trim();
   if (!raw) return raw;
-  if (isAalayClient(raw) && !/\(aalay\)/i.test(raw)) {
-    return `${raw} (Aalay)`;
+  if (isAalayClient(raw) && !/\(aaalay\)/i.test(raw)) {
+    return `${raw} (Aaalay)`;
   }
   return raw;
 }
@@ -892,8 +892,21 @@ export default function B2BTab({ range, entries, clients, properties = [], addin
     return counts;
   }, [entries]);
 
-  const counts = useMemo(() => Object.fromEntries(B2B_STATUS_FILTERS.map((f) => [f.id, entries.filter((e) => matchesFilter(e.status, f.id)).length])), [entries]);
-  const list = entries.filter((e) => matchesFilter(e.status, filter));
+  const effectiveEntries = useMemo(() => {
+    if (!aalayCycleRange) return entries;
+    const merged = [
+      ...entries.filter((e) => !isAalayClient(e.client)),
+      ...aalayCycleEntries,
+    ];
+    return merged.sort((a, b) =>
+      String(b.date || '').localeCompare(String(a.date || '')) ||
+      String(a.client || '').localeCompare(String(b.client || '')) ||
+      String(a.batchNo || '').localeCompare(String(b.batchNo || ''))
+    );
+  }, [entries, aalayCycleRange, aalayCycleEntries]);
+
+  const counts = useMemo(() => Object.fromEntries(B2B_STATUS_FILTERS.map((f) => [f.id, effectiveEntries.filter((e) => matchesFilter(e.status, f.id)).length])), [effectiveEntries]);
+  const list = effectiveEntries.filter((e) => matchesFilter(e.status, filter));
 
   const businessTally = useMemo(() => {
     const byClient = {};
@@ -905,8 +918,9 @@ export default function B2BTab({ range, entries, clients, properties = [], addin
     const defaultRangeText = rangeLabel(range);
     const aalayRangeText = aalayCycleRange ? rangeLabel(aalayCycleRange) : defaultRangeText;
 
-    const addEntry = (e, rangeText) => {
+    list.forEach((e) => {
       const name = String(e.client || 'Unknown').trim();
+      const rangeText = aalayCycleRange && isAalayClient(name) ? aalayRangeText : defaultRangeText;
       const countOnDate = isHostel99Client(name) ? (h99CountsByDate[e.date] || 1) : 1;
       const rev = calculateB2bBatchRevenue(e, countOnDate);
       const rowKg = num(e.kg) > 0 ? num(e.kg) : calculateBatchWeight(e.items);
@@ -926,18 +940,7 @@ export default function B2BTab({ range, entries, clients, properties = [], addin
       totalKg += rowKg;
       totalClothes += rowClothes;
       totalRevenue += rev;
-    };
-
-    list.forEach((e) => {
-      if (aalayCycleRange && isAalayClient(e.client)) return;
-      addEntry(e, defaultRangeText);
     });
-
-    if (aalayCycleRange) {
-      aalayCycleEntries
-        .filter((e) => matchesFilter(e.status, filter))
-        .forEach((e) => addEntry(e, aalayRangeText));
-    }
 
     const items = Object.values(byClient)
       .map((b) => ({
@@ -956,7 +959,7 @@ export default function B2BTab({ range, entries, clients, properties = [], addin
         revenue: Math.round(totalRevenue * 100) / 100,
       },
     };
-  }, [list, h99CountsByDate, range, aalayCycleRange, aalayCycleEntries, filter]);
+  }, [list, h99CountsByDate, range, aalayCycleRange]);
 
   return (
     <div className="b2b-layout">
@@ -968,7 +971,7 @@ export default function B2BTab({ range, entries, clients, properties = [], addin
             <button key={f.id} className={`chip ${filter === f.id ? 'chip-active' : ''}`} onClick={() => setFilter(f.id)}>{f.label} ({counts[f.id]})</button>
           ))}
         </div>
-        {entries.length === 0 ? (
+        {effectiveEntries.length === 0 ? (
           <EmptyState title="No B2B entries for these dates" sub="Tap “Add B2B entry” to log a client batch." />
         ) : list.length === 0 ? (
           <EmptyState title="No matches" sub="Try another filter." />
