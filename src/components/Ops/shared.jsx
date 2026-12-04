@@ -265,7 +265,14 @@ export function ReasonSheet({ title, confirmLabel, onConfirm, onClose }) {
   );
 }
 
-const ACTION_LABEL = { create: 'Created', verify: 'Verified', edit: 'Corrected', cancel: 'Cancelled', restore: 'Restored' };
+const ACTION_LABEL = {
+  create: 'Created',
+  verify: 'Verified',
+  edit: 'Corrected',
+  cancel: 'Cancelled',
+  restore: 'Restored',
+  update_payment: 'Payment updated',
+};
 
 export function HistoryList({ history }) {
   const [open, setOpen] = useState(false);

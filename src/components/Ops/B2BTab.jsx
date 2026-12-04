@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Plus, Trash2, Loader2, Info, Camera, Image as ImageIcon, X } from 'lucide-react';
+import { Plus, Trash2, Loader2, Info, Camera, Image as ImageIcon, X, CreditCard, Pencil, RotateCcw } from 'lucide-react';
 import { addB2bEntry, updateB2bEntry, deleteB2bEntry, fetchStoreB2bReference, uploadB2bPhoto } from '../../firebase';
-import { num, round1, calculateB2bBatchRevenue, calculateBatchWeight, isHostel99Client, getDaysInMonth, HOSTEL_99_MONTHLY_REVENUE } from '../../lib/orders';
+import { num, round1, calculateB2bBatchRevenue, hasManualB2bAmount, calculateBatchWeight, isHostel99Client } from '../../lib/orders';
 import {
   fmtKg, fmtDay, todayStr, EmptyState, Sheet, StatusBadge, RowActions, ReasonSheet, ConfirmDeleteSheet, HistoryList,
   STATUS_FILTERS, matchesFilter,
@@ -201,9 +201,9 @@ function EntrySheet({ entry, defaultDate, defaultFrom, defaultTo, defaultClient,
       items,
       note: form.note.trim(),
     };
-    const calculatedRevenue = calculateB2bBatchRevenue(clean);
+    const calculatedRevenue = calculateB2bBatchRevenue(clean, 1, { ignoreManual: true });
     clean.calculatedRevenue = calculatedRevenue;
-    clean.amount = calculatedRevenue;
+    clean.amount = isEdit && hasManualB2bAmount(entry) ? Number(entry.manualAmount) : calculatedRevenue;
 
     try {
       if (isEdit) {
@@ -454,7 +454,140 @@ function PhotoModal({ url, title, onClose }) {
   );
 }
 
-function EntryRow({ entry, countOnDate = 1, onEdit, onCancel, onDelete, onZoomPhoto }) {
+function B2bPaymentSheet({ entry, countOnDate = 1, onClose }) {
+  const autoAmount = calculateB2bBatchRevenue(entry, countOnDate, { ignoreManual: true });
+  const isManual = hasManualB2bAmount(entry);
+  const currentAmount = calculateB2bBatchRevenue(entry, countOnDate);
+
+  const [amount, setAmount] = useState(String(currentAmount));
+  const [notes, setNotes] = useState(entry.paymentNotes || '');
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+
+  const submit = async (e) => {
+    e.preventDefault();
+    const parsed = Number(amount);
+    if (amount === '' || !Number.isFinite(parsed) || parsed < 0) {
+      setError('Enter a valid non-negative amount.');
+      return;
+    }
+    const cleanAmt = Math.round(parsed * 100) / 100;
+    setSaving(true);
+    setError('');
+    try {
+      const changes = [];
+      if (cleanAmt !== currentAmount) {
+        changes.push({ field: 'Amount', from: `₹${currentAmount}`, to: `₹${cleanAmt}` });
+      }
+      if ((entry.paymentNotes || '') !== notes.trim()) {
+        changes.push({ field: 'Payment note', from: entry.paymentNotes || '—', to: notes.trim() || '—' });
+      }
+      await updateB2bEntry(entry.id, 'update_payment', {
+        patch: {
+          manualAmount: cleanAmt,
+          amount: cleanAmt,
+          paymentNotes: notes.trim(),
+          paymentUpdatedAt: new Date().toISOString(),
+        },
+        reason: notes.trim() || 'B2B payment amount updated',
+        changes,
+      });
+      onClose();
+    } catch (err) {
+      setError(err.message || 'Could not update payment amount.');
+      setSaving(false);
+    }
+  };
+
+  const resetToAuto = async () => {
+    setSaving(true);
+    setError('');
+    try {
+      await updateB2bEntry(entry.id, 'update_payment', {
+        patch: {
+          manualAmount: null,
+          amount: autoAmount,
+          paymentNotes: notes.trim(),
+          paymentUpdatedAt: new Date().toISOString(),
+        },
+        reason: notes.trim() || 'Reset to auto-calculated amount',
+        changes: [{ field: 'Amount', from: `₹${currentAmount}`, to: `₹${autoAmount} (auto)` }],
+      });
+      onClose();
+    } catch (err) {
+      setError(err.message || 'Could not reset amount.');
+      setSaving(false);
+    }
+  };
+
+  return (
+    <Sheet title={`Edit Amount — ${entry.client}`} onClose={onClose}>
+      <form onSubmit={submit}>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 14, flexWrap: 'wrap' }}>
+          <div className="ops-muted">
+            {fmtDay(entry.date)} · Batch {entry.batchNo}
+          </div>
+          <span className="badge badge-green">
+            <CreditCard size={12} style={{ marginRight: 3, verticalAlign: -1 }} />
+            Paid · B2B
+          </span>
+        </div>
+
+        <div className="b2c-price-calc-box" style={{ marginTop: 0 }}>
+          <div className="b2c-price-calc-row" style={{ marginBottom: 0 }}>
+            <span>Auto-calculated amount:</span>
+            <strong>₹{autoAmount.toLocaleString('en-IN')}</strong>
+          </div>
+        </div>
+
+        <div className="form-row">
+          <label className="form-label">Order Amount (₹)</label>
+          <input
+            className="form-input"
+            type="number"
+            min="0"
+            step="any"
+            inputMode="decimal"
+            autoFocus
+            value={amount}
+            onChange={(e) => setAmount(e.target.value)}
+            placeholder={String(autoAmount)}
+          />
+        </div>
+
+        <div className="form-row">
+          <label className="form-label">Note <span className="ops-muted">(optional)</span></label>
+          <input
+            className="form-input"
+            value={notes}
+            onChange={(e) => setNotes(e.target.value)}
+            placeholder="e.g. Revised rate, agreed discount"
+          />
+        </div>
+
+        {error && <div className="form-error">{error}</div>}
+
+        <button className="btn-primary" type="submit" disabled={saving} style={{ width: '100%' }}>
+          {saving ? <Loader2 size={16} className="spin" /> : null} Save Amount
+        </button>
+
+        {isManual && (
+          <button
+            type="button"
+            className="btn-ghost"
+            disabled={saving}
+            onClick={resetToAuto}
+            style={{ width: '100%', marginTop: 10, justifyContent: 'center' }}
+          >
+            <RotateCcw size={14} /> Reset to auto-calculated (₹{autoAmount.toLocaleString('en-IN')})
+          </button>
+        )}
+      </form>
+    </Sheet>
+  );
+}
+
+function EntryRow({ entry, countOnDate = 1, onEdit, onEditPayment, onCancel, onDelete, onZoomPhoto }) {
   const [busy, setBusy] = useState(false);
   const run = async (action) => {
     setBusy(true);
@@ -463,9 +596,8 @@ function EntryRow({ entry, countOnDate = 1, onEdit, onCancel, onDelete, onZoomPh
   };
 
   const isH99 = isHostel99Client(entry.client);
-  const isOne8 = String(entry.client || '').toLowerCase().includes('one 8') || String(entry.client || '').toLowerCase().includes('one8');
-  const isZolo = String(entry.client || '').toLowerCase().includes('zolo');
   const displayKg = num(entry.kg) > 0 ? num(entry.kg) : calculateBatchWeight(entry.items);
+  const displayAmount = calculateB2bBatchRevenue(entry, countOnDate);
 
   return (
     <div className={`card ops-row ops-st-${entry.status}`}>
@@ -483,16 +615,28 @@ function EntryRow({ entry, countOnDate = 1, onEdit, onCancel, onDelete, onZoomPh
             {entry.note && ` · ${entry.note}`}
           </div>
         </div>
-        <div className="ops-row-kg">
-          <div style={{ color: '#0f172a', fontWeight: 800, fontSize: 16 }}>
-            {displayKg > 0 ? fmtKg(displayKg) : '—'}
-          </div>
-          <div className="ops-muted">{entry.clothes} pcs</div>
+      </div>
+
+      {/* Key Metrics Grid: Total Weight, Clothes Count, Order Amount (matches B2C) */}
+      <div className="b2c-metrics-grid" style={{ margin: '10px 0 8px' }}>
+        <div className="b2c-metric-cell">
+          <span className="b2c-metric-val">{displayKg > 0 ? fmtKg(displayKg) : '—'}</span>
+          <span className="b2c-metric-lbl">Total Weight</span>
+        </div>
+        <div className="b2c-metric-cell">
+          <span className="b2c-metric-val">{entry.clothes} pcs</span>
+          <span className="b2c-metric-lbl">Clothes Count</span>
+        </div>
+        <div className="b2c-metric-cell">
+          <span className="b2c-metric-val b2c-price-highlight">₹{displayAmount.toLocaleString('en-IN')}</span>
+          <span className="b2c-metric-lbl">Order Amount</span>
         </div>
       </div>
+
       {entry.items?.length > 0 && (
         <div className="svc-items">{entry.items.map((it) => `${it.name} × ${it.qty}`).join(', ')}</div>
       )}
+
       <div className="card-badges">
         <StatusBadge status={entry.status} locked={!!entry.adminLockedAt} />
         {entry.students > 0 && <span className="badge badge-purple">{entry.students} students</span>}
@@ -507,6 +651,28 @@ function EntryRow({ entry, countOnDate = 1, onEdit, onCancel, onDelete, onZoomPh
           </button>
         )}
       </div>
+
+      <div className="ops-payment-wrap">
+        <div className="ops-payment-info">
+          <span className="badge badge-green">
+            <CreditCard size={12} style={{ marginRight: 3, verticalAlign: -1 }} />
+            Paid · B2B
+          </span>
+          {entry.paymentNotes && (
+            <span className="ops-muted" title={entry.paymentNotes}>({entry.paymentNotes})</span>
+          )}
+        </div>
+        <button
+          type="button"
+          className="btn-payment-edit"
+          onClick={() => onEditPayment(entry)}
+          title="Edit B2B order amount"
+        >
+          <Pencil size={12} />
+          <span>Edit Amount</span>
+        </button>
+      </div>
+
       <RowActions status={entry.status} locked={!!entry.adminLockedAt} busy={busy} isB2b={true}
         onVerify={() => run('verify')} onRestore={() => run('restore')}
         onEdit={() => onEdit(entry)} onCancel={() => onCancel(entry)} onDelete={() => onDelete(entry)} />
@@ -579,6 +745,7 @@ export default function B2BTab({ range, entries, clients, properties = [], addin
   const [pickedClient, setPickedClient] = useState(null);
   const [filter, setFilter] = useState('all');
   const [editing, setEditing] = useState(null);
+  const [editingPayment, setEditingPayment] = useState(null);
   const [cancelling, setCancelling] = useState(null);
   const [deleting, setDeleting] = useState(null);
   const [zoomPhoto, setZoomPhoto] = useState(null);
@@ -679,6 +846,7 @@ export default function B2BTab({ range, entries, clients, properties = [], addin
               entry={e}
               countOnDate={isHostel99Client(e.client) ? (h99CountsByDate[e.date] || 1) : 1}
               onEdit={setEditing}
+              onEditPayment={setEditingPayment}
               onCancel={setCancelling}
               onDelete={setDeleting}
               onZoomPhoto={(url, title) => setZoomPhoto({ url, title })}
@@ -692,6 +860,13 @@ export default function B2BTab({ range, entries, clients, properties = [], addin
       {(adding || editing || pickedClient) && (
         <EntrySheet entry={editing} defaultDate={range.to} defaultFrom={range.from} defaultTo={range.to} defaultClient={pickedClient} clients={clientList} properties={properties}
           onClose={() => { setEditing(null); setPickedClient(null); onAddClose(); }} onDelete={setDeleting} />
+      )}
+      {editingPayment && (
+        <B2bPaymentSheet
+          entry={editingPayment}
+          countOnDate={isHostel99Client(editingPayment.client) ? (h99CountsByDate[editingPayment.date] || 1) : 1}
+          onClose={() => setEditingPayment(null)}
+        />
       )}
       {cancelling && (
         <ReasonSheet title={`Cancel ${cancelling.client} batch ${cancelling.batchNo}`} confirmLabel="Cancel entry"

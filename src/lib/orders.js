@@ -917,7 +917,21 @@ export function getDaysInMonth(dateStr) {
   return new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate();
 }
 
-export function calculateB2bBatchRevenue(entry, countOnDate = 1) {
+export function hasManualB2bAmount(entry) {
+  return (
+    entry?.manualAmount !== undefined &&
+    entry?.manualAmount !== null &&
+    entry?.manualAmount !== '' &&
+    Number.isFinite(Number(entry.manualAmount)) &&
+    Number(entry.manualAmount) >= 0
+  );
+}
+
+export function calculateB2bBatchRevenue(entry, countOnDate = 1, { ignoreManual = false } = {}) {
+  if (!ignoreManual && hasManualB2bAmount(entry)) {
+    return Math.round(Number(entry.manualAmount) * 100) / 100;
+  }
+
   const clientLower = String(entry.client || '').toLowerCase();
 
   // Hostel 99 orders have a combined fixed monthly revenue of ₹28,000 across all properties.
@@ -1037,17 +1051,20 @@ export function b2bTotals(entries) {
   });
 
   let nonH99Revenue = 0;
-  const h99Dates = new Set();
+  let hostel99Revenue = 0;
   live.forEach((e) => {
     if (isHostel99Client(e.client)) {
-      if (e.date) h99Dates.add(e.date);
+      if (hasManualB2bAmount(e)) {
+        hostel99Revenue += Number(e.manualAmount);
+      } else if (e.date) {
+        const count = Math.max(1, h99CountsByDate[e.date] || 1);
+        hostel99Revenue += (HOSTEL_99_MONTHLY_REVENUE / getDaysInMonth(e.date)) / count;
+      }
     } else {
       nonH99Revenue += calculateB2bBatchRevenue(e);
     }
   });
 
-  // Calculate Hostel 99 contract share
-  const hostel99Revenue = Array.from(h99Dates).reduce((sum, d) => sum + (HOSTEL_99_MONTHLY_REVENUE / getDaysInMonth(d)), 0);
   const totalRevenue = Math.round(nonH99Revenue + hostel99Revenue);
 
   return {
