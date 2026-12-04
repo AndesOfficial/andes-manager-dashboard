@@ -2,15 +2,18 @@ import { useEffect, useMemo, useState } from 'react';
 import {
   subscribeB2cOrders, subscribeVerifications, subscribeB2bEntries, fetchServiceCategories,
 } from '../firebase';
-import { buildB2cRow, b2cTotals, b2bTotals } from '../lib/orders';
+import { buildB2cRow, b2cTotals, b2bTotals, isAalayClient, getAalayCycleRange } from '../lib/orders';
 
 /** Live B2C rows + B2B entries whose pickup/entry day is in [from, to], with totals. */
 export default function useRangeData({ from, to }, enabled) {
   const [orders, setOrders] = useState(null);
   const [verifications, setVerifications] = useState(null);
   const [b2b, setB2b] = useState(null);
+  const [aalayB2b, setAalayB2b] = useState(null);
   const [categories, setCategories] = useState({});
   const [error, setError] = useState('');
+
+  const aalayCycleRange = useMemo(() => getAalayCycleRange({ from, to }), [from, to]);
 
   useEffect(() => {
     if (!enabled) return;
@@ -19,7 +22,11 @@ export default function useRangeData({ from, to }, enabled) {
 
   useEffect(() => {
     if (!enabled) return undefined;
-    setOrders(null); setVerifications(null); setB2b(null); setError('');
+    setOrders(null);
+    setVerifications(null);
+    setB2b(null);
+    setAalayB2b(aalayCycleRange ? null : []);
+    setError('');
     const onError = (err) => {
       console.error('Dashboard listener failed:', err);
       setError(err.code === 'permission-denied'
@@ -31,8 +38,18 @@ export default function useRangeData({ from, to }, enabled) {
       subscribeVerifications(from, to, setVerifications, onError),
       subscribeB2bEntries(from, to, setB2b, onError),
     ];
+    if (aalayCycleRange) {
+      unsubs.push(
+        subscribeB2bEntries(
+          aalayCycleRange.from,
+          aalayCycleRange.to,
+          (rows) => setAalayB2b(rows.filter((e) => isAalayClient(e.client))),
+          onError,
+        )
+      );
+    }
     return () => unsubs.forEach((u) => u());
-  }, [from, to, enabled]);
+  }, [from, to, enabled, aalayCycleRange]);
 
   const b2cRows = useMemo(() => {
     if (!orders || !verifications) return [];
@@ -73,14 +90,28 @@ export default function useRangeData({ from, to }, enabled) {
       });
   }, [orders, verifications, categories, from, to]);
 
+  const effectiveB2b = useMemo(() => {
+    const base = b2b || [];
+    if (!aalayCycleRange) return base;
+    const merged = [
+      ...base.filter((e) => !isAalayClient(e.client)),
+      ...(aalayB2b || []),
+    ];
+    return merged.sort((a, b) =>
+      String(b.date || '').localeCompare(String(a.date || '')) ||
+      String(a.client || '').localeCompare(String(b.client || '')) ||
+      String(a.batchNo || '').localeCompare(String(b.batchNo || ''))
+    );
+  }, [b2b, aalayCycleRange, aalayB2b]);
+
   const b2c = useMemo(() => b2cTotals(b2cRows), [b2cRows]);
-  const b2bSum = useMemo(() => b2bTotals(b2b || []), [b2b]);
+  const b2bSum = useMemo(() => b2bTotals(effectiveB2b), [effectiveB2b]);
 
   return {
-    loading: !error && (orders === null || verifications === null || b2b === null),
+    loading: !error && (orders === null || verifications === null || b2b === null || (!!aalayCycleRange && aalayB2b === null)),
     error,
     b2cRows,
-    b2bEntries: b2b || [],
+    b2bEntries: effectiveB2b,
     b2c,
     b2bSum,
   };

@@ -899,6 +899,40 @@ export function isHostel99Client(clientName) {
   return c.includes('hostel 99') || c.includes('hostel99') || c.startsWith('99');
 }
 
+export function isAalayClient(clientName) {
+  const c = String(clientName || '').trim().toLowerCase().replace(/\s+/g, ' ');
+  return c.includes('meera') && c.includes('karve');
+}
+
+/**
+ * Aaalay (Meera Hostel Karve Nagar) follows a 25th-of-previous-month to 24th-of-selected-month
+ * billing cycle — ONLY when viewing "This month" (capped at today if before the 24th)
+ * or a full calendar month (1st to last day of that month, e.g. Last month or 1 Sep – 30 Sep).
+ * Partial custom ranges (e.g. 1 Sep – 28 Sep) return null and use normal billing.
+ */
+export function getAalayCycleRange(range) {
+  if (!range?.from || !range?.to) return null;
+  if (!range.from.endsWith('-01') || range.from === range.to) return null;
+  if (range.from.slice(0, 7) !== range.to.slice(0, 7)) return null;
+
+  const [y, m] = range.from.split('-').map(Number);
+  if (!y || !m) return null;
+
+  const fmt = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  const lastDayOfSelectedMonth = fmt(new Date(y, m, 0));
+  const today = fmt(new Date());
+  const isFullMonth = range.to === lastDayOfSelectedMonth;
+  const isThisMonth = range.to === today && range.from === `${today.slice(0, 8)}01`;
+
+  if (!isFullMonth && !isThisMonth) return null;
+
+  const cycleStart = fmt(new Date(y, m - 2, 25));
+  const cycle24th = fmt(new Date(y, m - 1, 24));
+  const cycleEnd = isThisMonth && today < cycle24th ? today : cycle24th;
+
+  return { from: cycleStart, to: cycleEnd };
+}
+
 export function getDaysInMonth(dateStr) {
   if (!dateStr || typeof dateStr !== 'string') {
     const now = new Date();

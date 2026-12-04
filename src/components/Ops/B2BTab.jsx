@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Plus, Trash2, Loader2, Info, Camera, Image as ImageIcon, X, CreditCard, Pencil, RotateCcw } from 'lucide-react';
-import { addB2bEntry, updateB2bEntry, deleteB2bEntry, fetchStoreB2bReference, uploadB2bPhoto, subscribeB2bEntries } from '../../firebase';
-import { num, round1, calculateB2bBatchRevenue, hasManualB2bAmount, calculateBatchWeight, isHostel99Client } from '../../lib/orders';
+import { addB2bEntry, updateB2bEntry, deleteB2bEntry, fetchStoreB2bReference, uploadB2bPhoto } from '../../firebase';
+import { num, round1, calculateB2bBatchRevenue, hasManualB2bAmount, calculateBatchWeight, isHostel99Client, isAalayClient, getAalayCycleRange } from '../../lib/orders';
 import {
   fmtKg, fmtDay, todayStr, rangeLabel, EmptyState, Sheet, StatusBadge, RowActions, ReasonSheet, ConfirmDeleteSheet, HistoryList,
   STATUS_FILTERS, matchesFilter,
@@ -56,11 +56,6 @@ export const STANDARD_B2B_CATALOGUE = [
   'Door mat',
 ];
 
-export function isAalayClient(name) {
-  const c = String(name || '').trim().toLowerCase().replace(/\s+/g, ' ');
-  return c.includes('meera') && c.includes('karve');
-}
-
 /** Client-side display alias only (never alters Firestore client names). */
 export function displayB2bClientName(name) {
   const raw = String(name || '').trim();
@@ -69,35 +64,6 @@ export function displayB2bClientName(name) {
     return `${raw} (Aaalay)`;
   }
   return raw;
-}
-
-/**
- * Aalay (Meera Hostel Karve Nagar) follows a 25th-of-previous-month to 24th-of-selected-month
- * billing cycle — ONLY when viewing "This month" (capped at today if before the 24th)
- * or a full calendar month (1st to last day of that month, e.g. Last month or 1 Sep – 30 Sep).
- * Partial custom ranges (e.g. 1 Sep – 28 Sep) return null and use normal billing.
- */
-function getAalayCycleRange(range) {
-  if (!range?.from || !range?.to) return null;
-  if (!range.from.endsWith('-01') || range.from === range.to) return null;
-  if (range.from.slice(0, 7) !== range.to.slice(0, 7)) return null;
-
-  const [y, m] = range.from.split('-').map(Number);
-  if (!y || !m) return null;
-
-  const fmt = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-  const lastDayOfSelectedMonth = fmt(new Date(y, m, 0));
-  const today = todayStr();
-  const isFullMonth = range.to === lastDayOfSelectedMonth;
-  const isThisMonth = range.to === today && range.from === `${today.slice(0, 8)}01`;
-
-  if (!isFullMonth && !isThisMonth) return null;
-
-  const cycleStart = fmt(new Date(y, m - 2, 25));
-  const cycle24th = fmt(new Date(y, m - 1, 24));
-  const cycleEnd = isThisMonth && today < cycle24th ? today : cycle24th;
-
-  return { from: cycleStart, to: cycleEnd };
 }
 
 export function getClientCatalogue(clientName) {
@@ -845,22 +811,8 @@ export default function B2BTab({ range, entries, clients, properties = [], addin
   const [cancelling, setCancelling] = useState(null);
   const [deleting, setDeleting] = useState(null);
   const [zoomPhoto, setZoomPhoto] = useState(null);
-  const [aalayCycleEntries, setAalayCycleEntries] = useState([]);
 
   const aalayCycleRange = useMemo(() => getAalayCycleRange(range), [range]);
-
-  useEffect(() => {
-    if (!aalayCycleRange) {
-      setAalayCycleEntries([]);
-      return undefined;
-    }
-    return subscribeB2bEntries(
-      aalayCycleRange.from,
-      aalayCycleRange.to,
-      (rows) => setAalayCycleEntries(rows.filter((e) => isAalayClient(e.client))),
-      () => setAalayCycleEntries([]),
-    );
-  }, [aalayCycleRange?.from, aalayCycleRange?.to]);
 
   // Only these properties can be picked when adding an entry: every Hostel 99
   // outlet, Meera, Zolo, One 8 and the two Dtr outlets. Others stay in the
@@ -892,21 +844,8 @@ export default function B2BTab({ range, entries, clients, properties = [], addin
     return counts;
   }, [entries]);
 
-  const effectiveEntries = useMemo(() => {
-    if (!aalayCycleRange) return entries;
-    const merged = [
-      ...entries.filter((e) => !isAalayClient(e.client)),
-      ...aalayCycleEntries,
-    ];
-    return merged.sort((a, b) =>
-      String(b.date || '').localeCompare(String(a.date || '')) ||
-      String(a.client || '').localeCompare(String(b.client || '')) ||
-      String(a.batchNo || '').localeCompare(String(b.batchNo || ''))
-    );
-  }, [entries, aalayCycleRange, aalayCycleEntries]);
-
-  const counts = useMemo(() => Object.fromEntries(B2B_STATUS_FILTERS.map((f) => [f.id, effectiveEntries.filter((e) => matchesFilter(e.status, f.id)).length])), [effectiveEntries]);
-  const list = effectiveEntries.filter((e) => matchesFilter(e.status, filter));
+  const counts = useMemo(() => Object.fromEntries(B2B_STATUS_FILTERS.map((f) => [f.id, entries.filter((e) => matchesFilter(e.status, f.id)).length])), [entries]);
+  const list = entries.filter((e) => matchesFilter(e.status, filter));
 
   const businessTally = useMemo(() => {
     const byClient = {};
@@ -971,7 +910,7 @@ export default function B2BTab({ range, entries, clients, properties = [], addin
             <button key={f.id} className={`chip ${filter === f.id ? 'chip-active' : ''}`} onClick={() => setFilter(f.id)}>{f.label} ({counts[f.id]})</button>
           ))}
         </div>
-        {effectiveEntries.length === 0 ? (
+        {entries.length === 0 ? (
           <EmptyState title="No B2B entries for these dates" sub="Tap “Add B2B entry” to log a client batch." />
         ) : list.length === 0 ? (
           <EmptyState title="No matches" sub="Try another filter." />
