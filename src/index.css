@@ -1503,3 +1503,110 @@ select.channel-select {
   padding-right: 10px;
   font-family: inherit;
 }
+
+/* ---- B2B right-side business tally sidebar ---- */
+.b2b-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 310px;
+  gap: 20px;
+  align-items: start;
+}
+.b2b-main {
+  min-width: 0;
+}
+.b2b-tally-sidebar {
+  position: sticky;
+  top: 24px;
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 18px;
+  padding: 18px;
+  box-shadow: 0 4px 20px -2px rgba(15, 23, 42, 0.02);
+  max-height: calc(100vh - 48px);
+  display: flex;
+  flex-direction: column;
+}
+.b2b-tally-head {
+  margin-bottom: 12px;
+}
+.b2b-tally-total {
+  background: var(--green-bg);
+  border: 1px solid var(--green-border);
+  border-radius: 12px;
+  padding: 12px 14px;
+  margin-bottom: 14px;
+}
+.b2b-tally-total-lbl {
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: #047857;
+}
+.b2b-tally-total-val {
+  font-family: 'Outfit', sans-serif;
+  font-size: 24px;
+  font-weight: 800;
+  color: #065f46;
+  line-height: 1.15;
+  margin-top: 2px;
+}
+.b2b-tally-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+.b2b-tally-item {
+  background: #f8fafc;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 10px 12px;
+}
+.b2b-tally-top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+.b2b-tally-name {
+  font-family: 'Outfit', sans-serif;
+  font-weight: 700;
+  font-size: 14px;
+  color: var(--navy);
+  min-width: 0;
+  word-break: break-word;
+}
+.b2b-tally-amt {
+  font-family: 'Outfit', sans-serif;
+  font-weight: 800;
+  font-size: 14.5px;
+  color: #059669;
+  white-space: nowrap;
+}
+.b2b-tally-range {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--ink-soft);
+  margin-top: 2px;
+}
+.b2b-tally-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  font-size: 11.5px;
+  color: #475569;
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid #e2e8f0;
+}
+@media (max-width: 1100px) {
+  .b2b-layout {
+    grid-template-columns: 1fr;
+  }
+  .b2b-tally-sidebar {
+    position: static;
+    max-height: none;
+  }
+}

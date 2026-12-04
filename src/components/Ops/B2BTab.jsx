@@ -3,7 +3,7 @@ import { Plus, Trash2, Loader2, Info, Camera, Image as ImageIcon, X, CreditCard,
 import { addB2bEntry, updateB2bEntry, deleteB2bEntry, fetchStoreB2bReference, uploadB2bPhoto } from '../../firebase';
 import { num, round1, calculateB2bBatchRevenue, hasManualB2bAmount, calculateBatchWeight, isHostel99Client } from '../../lib/orders';
 import {
-  fmtKg, fmtDay, todayStr, EmptyState, Sheet, StatusBadge, RowActions, ReasonSheet, ConfirmDeleteSheet, HistoryList,
+  fmtKg, fmtDay, todayStr, rangeLabel, EmptyState, Sheet, StatusBadge, RowActions, ReasonSheet, ConfirmDeleteSheet, HistoryList,
   STATUS_FILTERS, matchesFilter,
 } from './shared';
 
@@ -741,6 +741,58 @@ function PropertiesForDay({ date, properties, entries, onPick }) {
   );
 }
 
+/** Right-side sidebar tallying revenue and stats per business for the active filter & date range. */
+function BusinessTallySidebar({ range, items, grandTotal }) {
+  const periodText = rangeLabel(range);
+  return (
+    <aside className="b2b-tally-sidebar">
+      <div className="b2b-tally-head">
+        <div className="panel-title" style={{ marginBottom: 2 }}>Business Tally</div>
+        <div className="ops-muted">{periodText}</div>
+      </div>
+
+      <div className="b2b-tally-total">
+        <div className="b2b-tally-total-lbl">Total Revenue</div>
+        <div className="b2b-tally-total-val">₹{Math.round(grandTotal.revenue).toLocaleString('en-IN')}</div>
+        <div className="ops-muted" style={{ marginTop: 4 }}>
+          {items.length} {items.length === 1 ? 'business' : 'businesses'} · {grandTotal.batches} {grandTotal.batches === 1 ? 'batch' : 'batches'} · {fmtKg(grandTotal.kg)} · {grandTotal.clothes} pcs
+        </div>
+      </div>
+
+      {items.length === 0 ? (
+        <div className="ops-muted" style={{ textAlign: 'center', padding: '16px 4px' }}>
+          No businesses for this filter.
+        </div>
+      ) : (
+        <div className="b2b-tally-list">
+          {items.map((b) => (
+            <div key={b.client} className="b2b-tally-item">
+              <div className="b2b-tally-top">
+                <span className="b2b-tally-name">{b.client}</span>
+                <span className="b2b-tally-amt">₹{b.revenue.toLocaleString('en-IN')}</span>
+              </div>
+              <div className="b2b-tally-range">{periodText}</div>
+              <div className="b2b-tally-meta">
+                <span>{b.batches} {b.batches === 1 ? 'batch' : 'batches'}</span>
+                <span>·</span>
+                <span>{b.kg > 0 ? fmtKg(b.kg) : '—'}</span>
+                <span>·</span>
+                <span>{b.clothes} pcs</span>
+                {b.students > 0 && (
+                  <>
+                    <span>·</span>
+                    <span>{b.students} students</span>
+                  </>
+                )}
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+    </aside>
+  );
+}
+
 export default function B2BTab({ range, entries, clients, properties = [], adding, onAddClose }) {
   const [pickedClient, setPickedClient] = useState(null);
   const [filter, setFilter] = useState('all');
@@ -783,37 +835,90 @@ export default function B2BTab({ range, entries, clients, properties = [], addin
   const counts = useMemo(() => Object.fromEntries(B2B_STATUS_FILTERS.map((f) => [f.id, entries.filter((e) => matchesFilter(e.status, f.id)).length])), [entries]);
   const list = entries.filter((e) => matchesFilter(e.status, filter));
 
-  return (
-    <div>
-      <PropertiesForDay date={range.to} properties={properties} entries={entries} onPick={(p) => setPickedClient(p.name)} />
+  const businessTally = useMemo(() => {
+    const byClient = {};
+    let totalRevenue = 0;
+    let totalKg = 0;
+    let totalClothes = 0;
+    let totalBatches = 0;
 
-      <div className="chip-row scroll">
-        {B2B_STATUS_FILTERS.map((f) => (
-          <button key={f.id} className={`chip ${filter === f.id ? 'chip-active' : ''}`} onClick={() => setFilter(f.id)}>{f.label} ({counts[f.id]})</button>
-        ))}
-      </div>
-      {entries.length === 0 ? (
-        <EmptyState title="No B2B entries for these dates" sub="Tap “Add B2B entry” to log a client batch." />
-      ) : list.length === 0 ? (
-        <EmptyState title="No matches" sub="Try another filter." />
-      ) : (
-        <div className="ops-cards">
-          {list.map((e) => (
-            <EntryRow
-              key={e.id}
-              entry={e}
-              countOnDate={isHostel99Client(e.client) ? (h99CountsByDate[e.date] || 1) : 1}
-              onEdit={setEditing}
-              onEditPayment={setEditingPayment}
-              onCancel={setCancelling}
-              onDelete={setDeleting}
-              onZoomPhoto={(url, title) => setZoomPhoto({ url, title })}
-            />
+    list.forEach((e) => {
+      const name = String(e.client || 'Unknown').trim();
+      const countOnDate = isHostel99Client(name) ? (h99CountsByDate[e.date] || 1) : 1;
+      const rev = calculateB2bBatchRevenue(e, countOnDate);
+      const rowKg = num(e.kg) > 0 ? num(e.kg) : calculateBatchWeight(e.items);
+      const rowClothes = num(e.clothes);
+      const rowStudents = num(e.students);
+
+      if (!byClient[name]) {
+        byClient[name] = { client: name, batches: 0, kg: 0, clothes: 0, students: 0, revenue: 0 };
+      }
+      byClient[name].batches += 1;
+      byClient[name].kg += rowKg;
+      byClient[name].clothes += rowClothes;
+      byClient[name].students += rowStudents;
+      byClient[name].revenue += rev;
+
+      totalBatches += 1;
+      totalKg += rowKg;
+      totalClothes += rowClothes;
+      totalRevenue += rev;
+    });
+
+    const items = Object.values(byClient)
+      .map((b) => ({
+        ...b,
+        kg: Math.round(b.kg * 100) / 100,
+        revenue: Math.round(b.revenue * 100) / 100,
+      }))
+      .sort((a, b) => b.revenue - a.revenue || a.client.localeCompare(b.client));
+
+    return {
+      items,
+      grandTotal: {
+        batches: totalBatches,
+        kg: Math.round(totalKg * 100) / 100,
+        clothes: totalClothes,
+        revenue: Math.round(totalRevenue * 100) / 100,
+      },
+    };
+  }, [list, h99CountsByDate]);
+
+  return (
+    <div className="b2b-layout">
+      <div className="b2b-main">
+        <PropertiesForDay date={range.to} properties={properties} entries={entries} onPick={(p) => setPickedClient(p.name)} />
+
+        <div className="chip-row scroll">
+          {B2B_STATUS_FILTERS.map((f) => (
+            <button key={f.id} className={`chip ${filter === f.id ? 'chip-active' : ''}`} onClick={() => setFilter(f.id)}>{f.label} ({counts[f.id]})</button>
           ))}
         </div>
-      )}
+        {entries.length === 0 ? (
+          <EmptyState title="No B2B entries for these dates" sub="Tap “Add B2B entry” to log a client batch." />
+        ) : list.length === 0 ? (
+          <EmptyState title="No matches" sub="Try another filter." />
+        ) : (
+          <div className="ops-cards">
+            {list.map((e) => (
+              <EntryRow
+                key={e.id}
+                entry={e}
+                countOnDate={isHostel99Client(e.client) ? (h99CountsByDate[e.date] || 1) : 1}
+                onEdit={setEditing}
+                onEditPayment={setEditingPayment}
+                onCancel={setCancelling}
+                onDelete={setDeleting}
+                onZoomPhoto={(url, title) => setZoomPhoto({ url, title })}
+              />
+            ))}
+          </div>
+        )}
 
-      <StoreReference range={range} entries={entries} />
+        <StoreReference range={range} entries={entries} />
+      </div>
+
+      <BusinessTallySidebar range={range} items={businessTally.items} grandTotal={businessTally.grandTotal} />
 
       {(adding || editing || pickedClient) && (
         <EntrySheet entry={editing} defaultDate={range.to} defaultFrom={range.from} defaultTo={range.to} defaultClient={pickedClient} clients={clientList} properties={properties}
