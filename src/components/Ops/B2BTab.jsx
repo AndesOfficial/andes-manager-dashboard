@@ -617,6 +617,10 @@ function EntryRow({ entry, countOnDate = 1, onEdit, onEditPayment, onCancel, onD
         </div>
       </div>
 
+      {entry.items?.length > 0 && (
+        <div className="svc-items">{entry.items.map((it) => `${it.name} × ${it.qty}`).join(', ')}</div>
+      )}
+
       {/* Key Metrics Grid: Total Weight, Clothes Count, Order Amount (matches B2C) */}
       <div className="b2c-metrics-grid" style={{ margin: '10px 0 8px' }}>
         <div className="b2c-metric-cell">
@@ -632,10 +636,6 @@ function EntryRow({ entry, countOnDate = 1, onEdit, onEditPayment, onCancel, onD
           <span className="b2c-metric-lbl">Order Amount</span>
         </div>
       </div>
-
-      {entry.items?.length > 0 && (
-        <div className="svc-items">{entry.items.map((it) => `${it.name} × ${it.qty}`).join(', ')}</div>
-      )}
 
       <div className="card-badges">
         <StatusBadge status={entry.status} locked={!!entry.adminLockedAt} />
@@ -783,50 +783,8 @@ export default function B2BTab({ range, entries, clients, properties = [], addin
   const counts = useMemo(() => Object.fromEntries(B2B_STATUS_FILTERS.map((f) => [f.id, entries.filter((e) => matchesFilter(e.status, f.id)).length])), [entries]);
   const list = entries.filter((e) => matchesFilter(e.status, filter));
 
-  const summary = useMemo(() => {
-    const live = list.filter((e) => e.status !== 'cancelled');
-    let totalKg = 0;
-    let totalClothes = 0;
-    let totalStudents = 0;
-
-    live.forEach((e) => {
-      const rowKg = num(e.kg) > 0 ? num(e.kg) : calculateBatchWeight(e.items);
-      totalKg += rowKg;
-      totalClothes += num(e.clothes);
-      totalStudents += num(e.students);
-    });
-
-    return {
-      kg: Math.round(totalKg * 100) / 100,
-      clothes: totalClothes,
-      students: totalStudents,
-      verified: live.filter((e) => e.status === 'verified').length,
-      entries: live.length,
-    };
-  }, [list]);
-
   return (
     <div>
-      {/* Top B2B KPI Summary Strip (Operations Only) */}
-      <div className="b2c-metrics-grid" style={{ marginBottom: 16, gridTemplateColumns: 'repeat(4, 1fr)', background: '#ffffff' }}>
-        <div className="b2c-metric-cell">
-          <span className="b2c-metric-val">{summary.entries}</span>
-          <span className="b2c-metric-lbl">Total Batches</span>
-        </div>
-        <div className="b2c-metric-cell">
-          <span className="b2c-metric-val">{fmtKg(summary.kg)}</span>
-          <span className="b2c-metric-lbl">Total Weight</span>
-        </div>
-        <div className="b2c-metric-cell">
-          <span className="b2c-metric-val">{summary.clothes} pcs</span>
-          <span className="b2c-metric-lbl">Total Clothes</span>
-        </div>
-        <div className="b2c-metric-cell">
-          <span className="b2c-metric-val">{summary.verified} / {summary.entries}</span>
-          <span className="b2c-metric-lbl">Verified Batches</span>
-        </div>
-      </div>
-
       <PropertiesForDay date={range.to} properties={properties} entries={entries} onPick={(p) => setPickedClient(p.name)} />
 
       <div className="chip-row scroll">
